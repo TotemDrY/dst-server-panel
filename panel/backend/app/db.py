@@ -72,6 +72,7 @@ def _migrate_groups():
         _conn.execute(
             "INSERT OR IGNORE INTO groups(role, name, level, permissions, is_system) VALUES(?,?,?,?,?)",
             (role, name, level, json.dumps(sorted(perms)), is_system))
+    _conn.execute("UPDATE groups SET name='服务器' WHERE role='admin' AND name='服主'")
     columns = {row["name"] for row in _conn.execute("PRAGMA table_info(users)").fetchall()}
     if "group_id" not in columns:
         _conn.execute("ALTER TABLE users ADD COLUMN group_id INTEGER REFERENCES groups(id)")
@@ -85,6 +86,10 @@ def _migrate_groups():
             "UPDATE users SET group_id=(SELECT id FROM groups WHERE role='operator') "
             "WHERE id IN (%s)" % ",".join("?" for _ in owners[1:]),
             tuple(row["id"] for row in owners[1:]))
+    _conn.execute(
+        "UPDATE users SET username='host' WHERE username='admin' "
+        "AND group_id=(SELECT id FROM groups WHERE role='admin') "
+        "AND NOT EXISTS(SELECT 1 FROM users WHERE username='host')")
 
 
 @contextmanager

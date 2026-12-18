@@ -32,5 +32,5 @@ def owner_required(user=Depends(current_user)):
     if user["must_change_password"]:
         raise HTTPException(status_code=403, detail="请先修改初始密码")
     if user["role"] != "admin":
-        raise HTTPException(status_code=403, detail="只有服主可以转让服主身份")
+        raise HTTPException(status_code=403, detail="只有服务器可以转让服务器身份")
     return user

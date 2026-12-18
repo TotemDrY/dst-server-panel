@@ -4,7 +4,7 @@
       <div class="page-heading">
         <div class="page-eyebrow">PANEL ACCOUNTS</div>
         <h1 class="page-title">用户与权限</h1>
-        <div class="page-desc">最多 5 个分组；服主唯一，其他分组独立配置权限。</div>
+        <div class="page-desc">最多 5 个分组；服务器唯一，其他分组独立配置权限。</div>
       </div>
       <div class="page-actions">
         <el-button :disabled="groups.length >= maxGroups" @click="openGroupEditor()">新建分组</el-button>
@@ -56,7 +56,7 @@
         </el-table-column>
         <el-table-column label="操作" width="320" align="right" class-name="user-actions-column">
           <template #default="{ row }">
-            <el-button v-if="row.role === 'admin' && auth.user?.role === 'admin'" size="small" text type="warning" @click="openTransfer(row)">转让服主</el-button>
+            <el-button v-if="row.role === 'admin' && auth.user?.role === 'admin'" size="small" text type="warning" @click="openTransfer(row)">转让服务器</el-button>
             <template v-if="row.role !== 'admin'">
               <el-button size="small" text @click="openEdit(row)">编辑分组</el-button>
               <el-button size="small" text type="warning" @click="resetPw(row)">重置密码</el-button>
@@ -87,11 +87,11 @@
       <template #footer><el-button @click="editDialog = false">取消</el-button><el-button type="primary" :loading="acting" @click="saveEdit">保存分组</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="groupDialog" :title="groupForm.id ? (groupForm.is_system ? '重命名服主分组' : '编辑分组权限') : '新建分组'" width="680px" :close-on-click-modal="false">
+    <el-dialog v-model="groupDialog" :title="groupForm.id ? (groupForm.is_system ? '重命名服务器分组' : '编辑分组权限') : '新建分组'" width="680px" :close-on-click-modal="false">
       <el-form label-position="top">
         <el-form-item label="分组名称"><el-input v-model="groupForm.name" maxlength="20" show-word-limit placeholder="例如：值班管理、活动成员" /></el-form-item>
       </el-form>
-      <el-alert v-if="groupForm.is_system" type="info" :closable="false" title="服主固定拥有全部权限，只能修改分组名称。" />
+      <el-alert v-if="groupForm.is_system" type="info" :closable="false" title="服务器固定拥有全部权限，只能修改分组名称。" />
       <div v-else class="permission-editor">
         <div v-for="category in permissionGroups" :key="category.name" class="permission-category">
           <h3>{{ category.name }}</h3>
@@ -108,11 +108,11 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="transferDialog" title="转让服主身份" width="500px" :close-on-click-modal="false">
+    <el-dialog v-model="transferDialog" title="转让服务器身份" width="500px" :close-on-click-modal="false">
       <el-alert type="warning" :closable="false" class="transfer-alert"
-                title="转让后，目标用户将成为唯一服主，你将进入所选分组。双方的新权限会立即生效。" />
+                title="转让后，目标用户将成为唯一服务器，你将进入所选分组。双方的新权限会立即生效。" />
       <el-form label-position="top">
-        <el-form-item label="新服主">
+        <el-form-item label="新服务器">
           <el-select v-model="transferForm.target_user_id" style="width: 100%" placeholder="选择其他用户">
             <el-option v-for="user in transferTargets" :key="user.id" :label="`${user.username}（${user.role_name}）`" :value="user.id" />
           </el-select>
@@ -293,16 +293,16 @@ function openTransfer() {
 
 async function transferOwner() {
   const target = users.value.find(user => user.id === transferForm.target_user_id)
-  if (!target || !transferForm.owner_group_id) return ElMessage.warning('请选择新服主和转让后的分组')
+  if (!target || !transferForm.owner_group_id) return ElMessage.warning('请选择新服务器和转让后的分组')
   try {
-    await ElMessageBox.confirm(`确定将唯一服主身份转让给「${target.username}」？`, '服主转让确认', {
+    await ElMessageBox.confirm(`确定将唯一服务器身份转让给「${target.username}」？`, '服务器转让确认', {
       type: 'warning', confirmButtonText: '确认转让', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger',
     })
   } catch { return }
   acting.value = true
   try {
     await api('/users/transfer-owner', { method: 'POST', body: { ...transferForm } })
-    ElMessage.success('服主身份已转让')
+    ElMessage.success('服务器身份已转让')
     transferDialog.value = false
     await Promise.all([load(), auth.fetchMe()])
   } catch (e) {

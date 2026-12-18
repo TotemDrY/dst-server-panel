@@ -31,7 +31,7 @@ OPERATOR_PERMISSIONS = VIEW_PERMISSIONS | {
     "saves.backup", "saves.activate",
 }
 DEFAULT_GROUPS = [
-    ("admin", "服主", 1, ALL_PERMISSIONS, 1),
+    ("admin", "服务器", 1, ALL_PERMISSIONS, 1),
     ("operator", "操作员", 2, OPERATOR_PERMISSIONS, 0),
     ("viewer", "查看者", 3, VIEW_PERMISSIONS, 0),
 ]

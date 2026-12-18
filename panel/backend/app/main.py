@@ -59,14 +59,14 @@ def _init_admin():
     db.execute(
         "INSERT INTO users(username, password_hash, role, group_id, must_change_password, created_at) "
         "VALUES(?,?,?,?,1,?)",
-        ("admin", security.hash_password(password), "admin", group_id, time.time()))
+        ("host", security.hash_password(password), "admin", group_id, time.time()))
     notice = os.path.join(config.DATA_DIR, "INITIAL_ADMIN.txt")
     with open(notice, "w") as f:
-        f.write(f"初始管理员账号: admin\n初始密码: {password}\n"
+        f.write(f"初始账号: host\n初始密码: {password}\n"
                 f"首次登录后会强制要求修改密码。登录后请删除此文件。\n")
     os.chmod(notice, 0o600)
     log.warning("=" * 60)
-    log.warning("初始管理员账号: admin  初始密码: %s", password)
+    log.warning("初始账号: host  初始密码: %s", password)
     log.warning("（已写入 %s，首次登录后请修改密码并删除该文件）", notice)
     log.warning("=" * 60)
 

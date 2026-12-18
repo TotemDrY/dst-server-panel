@@ -1,4 +1,4 @@
-"""用户、分组权限与唯一服主管理。"""
+"""用户、分组权限与唯一服务器管理。"""
 import json
 import secrets
 import time
@@ -95,9 +95,9 @@ def update_group(group_id: int, body: GroupUpdateBody, me=Depends(deps.current_u
     group = _group(group_id)
     if group["is_system"]:
         if me["role"] != "admin":
-            raise HTTPException(status_code=403, detail="只有服主可以修改服主分组名称")
+            raise HTTPException(status_code=403, detail="只有服务器可以修改服务器分组名称")
         if body.permissions is not None:
-            raise HTTPException(status_code=400, detail="服主固定拥有全部权限，不能修改")
+            raise HTTPException(status_code=400, detail="服务器固定拥有全部权限，不能修改")
     if body.name is not None:
         name = _validate_name(body.name)
         duplicate = db.query_one("SELECT id FROM groups WHERE name=? COLLATE NOCASE AND id!=?",
@@ -118,7 +118,7 @@ def update_group(group_id: int, body: GroupUpdateBody, me=Depends(deps.current_u
 def delete_group(group_id: int):
     group = _group(group_id)
     if group["is_system"]:
-        raise HTTPException(status_code=400, detail="服主分组不能删除")
+        raise HTTPException(status_code=400, detail="服务器分组不能删除")
     if db.query_one("SELECT COUNT(*) AS count FROM users WHERE group_id=?", (group_id,))["count"]:
         raise HTTPException(status_code=400, detail="分组内仍有用户，请先调整这些用户的分组")
     db.execute("DELETE FROM groups WHERE id=?", (group_id,))
@@ -135,7 +135,7 @@ class CreateUserBody(BaseModel):
 def create_user(body: CreateUserBody):
     group = _group(body.group_id)
     if group["role"] == "admin":
-        raise HTTPException(status_code=400, detail="服主身份只能通过转让产生")
+        raise HTTPException(status_code=400, detail="服务器身份只能通过转让产生")
     if db.query_one("SELECT id FROM users WHERE username=?", (body.username,)):
         raise HTTPException(status_code=400, detail="用户名已存在")
     uid = db.execute(
@@ -158,13 +158,13 @@ def update_user(user_id: int, body: UpdateUserBody, me=Depends(deps.require_perm
     if not row:
         raise HTTPException(status_code=404, detail="用户不存在")
     if row["group_role"] == "admin" and me["role"] != "admin":
-        raise HTTPException(status_code=403, detail="只有服主可以修改服主账号")
+        raise HTTPException(status_code=403, detail="只有服务器可以修改服务器账号")
     if body.group_id is not None:
         group = _group(body.group_id)
         if group["role"] == "admin" and row["group_role"] != "admin":
-            raise HTTPException(status_code=400, detail="服主身份只能通过转让产生")
+            raise HTTPException(status_code=400, detail="服务器身份只能通过转让产生")
         if row["group_role"] == "admin" and group["role"] != "admin":
-            raise HTTPException(status_code=400, detail="请使用服主转让，不能直接修改服主分组")
+            raise HTTPException(status_code=400, detail="请使用服务器转让，不能直接修改服务器分组")
         db.execute("UPDATE users SET group_id=? WHERE id=?", (body.group_id, user_id))
     if body.password:
         db.execute("UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?",
@@ -181,7 +181,7 @@ def delete_user(user_id: int, me=Depends(deps.require_permission("users.manage")
     if not row:
         raise HTTPException(status_code=404, detail="用户不存在")
     if row["group_role"] == "admin":
-        raise HTTPException(status_code=400, detail="服主账号不能删除，请先转让服主身份")
+        raise HTTPException(status_code=400, detail="服务器账号不能删除，请先转让服务器身份")
     if user_id == me["id"]:
         raise HTTPException(status_code=400, detail="不能删除自己")
     db.execute("DELETE FROM users WHERE id=?", (user_id,))
@@ -196,7 +196,7 @@ class TransferOwnerBody(BaseModel):
 @router.post("/transfer-owner")
 def transfer_owner(body: TransferOwnerBody, me=Depends(deps.owner_required)):
     if body.target_user_id == me["id"]:
-        raise HTTPException(status_code=400, detail="请选择其他用户作为新服主")
+        raise HTTPException(status_code=400, detail="请选择其他用户作为新服务器")
     with db.transaction() as connection:
         target = connection.execute("SELECT id FROM users WHERE id=?", (body.target_user_id,)).fetchone()
         owner_group = connection.execute("SELECT id FROM groups WHERE role='admin'").fetchone()
@@ -207,4 +207,4 @@ def transfer_owner(body: TransferOwnerBody, me=Depends(deps.owner_required)):
                            (owner_group["id"], body.target_user_id))
         connection.execute("UPDATE users SET group_id=? WHERE id=?",
                            (body.owner_group_id, me["id"]))
-    return {"ok": True, "message": "服主身份已转让"}
+    return {"ok": True, "message": "服务器身份已转让"}
