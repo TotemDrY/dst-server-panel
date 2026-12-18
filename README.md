@@ -58,7 +58,7 @@ dst-server/
 ### 1. 准备系统环境
 
 ```bash
-git clone <your-repository-url> dst-server
+git clone https://github.com/TotemDrY/dst-server-panel.git dst-server
 cd dst-server
 sudo bash setup_root.sh
 ```
