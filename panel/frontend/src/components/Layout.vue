@@ -1,0 +1,166 @@
+<template>
+  <div class="app-shell">
+    <header class="topbar">
+      <router-link to="/dashboard" class="brand">
+        <img src="/assets/dstui/icon_campfire.png?v=4" alt="" />
+        <span class="brand-copy">
+          <strong>饥荒联机版</strong>
+          <small>DON'T STARVE TOGETHER · 服务器管理</small>
+        </span>
+      </router-link>
+
+      <div class="topbar-actions">
+        <div v-if="saveStore.loaded && scope !== 'working'" class="save-picker">
+          <div v-if="scope === 'active'" class="active-save-context">
+            <span>当前开服</span><strong>{{ saveStore.activeName }}</strong>
+          </div>
+          <span v-else-if="scope !== 'working'" class="panel-scope">后台管理</span>
+        </div>
+
+        <el-dropdown @command="onCommand" trigger="click">
+          <button class="user-chip">
+            <span class="user-seal">{{ auth.user?.username?.slice(0, 1).toUpperCase() }}</span>
+            <span class="user-copy">
+              <strong>{{ auth.user?.username }}</strong>
+              <small>{{ auth.roleName }}</small>
+            </span>
+            <el-icon><ArrowDown /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="changePw">修改密码</el-dropdown-item>
+              <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
+    </header>
+
+    <div class="nav-band">
+      <nav class="game-tabs" aria-label="管理页面" ref="tabsEl">
+        <div v-for="group in menuGroups" :key="group.label" class="nav-group">
+          <span class="nav-group-label">{{ group.label }}</span>
+          <div class="nav-group-items">
+            <router-link v-for="item in group.items" :key="item.path" :to="item.path"
+                         class="game-tab" :class="{ active: isActive(item.path) }">
+              <span>{{ item.title }}</span>
+            </router-link>
+          </div>
+        </div>
+      </nav>
+    </div>
+
+    <main class="main-area">
+      <router-view v-slot="{ Component }">
+        <transition name="page-fade" mode="out-in">
+          <component :is="Component" :key="$route.path" />
+        </transition>
+      </router-view>
+    </main>
+  </div>
+
+  <el-dialog v-model="pwDialog" title="修改密码" width="420px" :close-on-click-modal="false">
+    <el-form label-position="top">
+      <el-form-item label="原密码"><el-input v-model="pwForm.old" type="password" show-password /></el-form-item>
+      <el-form-item label="新密码"><el-input v-model="pwForm.n1" type="password" show-password placeholder="至少 8 位" /></el-form-item>
+      <el-form-item label="确认新密码"><el-input v-model="pwForm.n2" type="password" show-password /></el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="pwDialog = false">取消</el-button>
+      <el-button type="primary" :loading="pwLoading" @click="changePassword">确认修改</el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<script setup>
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { ArrowDown } from '@element-plus/icons-vue'
+import { useAuthStore } from '../store'
+import { useSaveStore } from '../saveStore'
+import { api } from '../api'
+
+const auth = useAuthStore()
+const saveStore = useSaveStore()
+const router = useRouter()
+const pwDialog = ref(false)
+const pwLoading = ref(false)
+const tabsEl = ref(null)
+const pwForm = reactive({ old: '', n1: '', n2: '' })
+
+const scope = computed(() => router.currentRoute.value.meta.scope || 'active')
+
+const menuGroups = computed(() => [
+  {
+    label: '当前开服',
+    items: [
+      ...(auth.can('dashboard.view') ? [{ path: '/dashboard', title: '总览' }] : []),
+      ...(auth.can('console.execute') ? [{ path: '/console', title: '控制台' }] : []),
+      ...(auth.can('players.view') ? [{ path: '/players', title: '玩家' }] : []),
+    ],
+  },
+  {
+    label: '配置存档',
+    items: [
+      ...(auth.can('world.view') ? [{ path: '/world', title: '世界设置' }] : []),
+      ...(auth.can('mods.view') ? [{ path: '/mods', title: '模组' }] : []),
+      ...(auth.can('settings.view') ? [{ path: '/settings', title: '服务器' }] : []),
+    ],
+  },
+  {
+    label: '后台管理',
+    items: [
+      ...(auth.can('saves.view') ? [{ path: '/saves', title: '存档' }] : []),
+      ...(auth.can('users.manage') ? [{ path: '/users', title: '用户' }] : []),
+    ],
+  },
+].filter(group => group.items.length))
+
+function isActive(path) {
+  return router.currentRoute.value.path === path
+}
+
+async function scrollActiveTab() {
+  await nextTick()
+  const nav = tabsEl.value
+  const active = nav?.querySelector('.game-tab.active')
+  if (!nav || !active || nav.scrollWidth <= nav.clientWidth) return
+  const navRect = nav.getBoundingClientRect()
+  const activeRect = active.getBoundingClientRect()
+  nav.scrollTo({
+    left: nav.scrollLeft + activeRect.left - navRect.left - (nav.clientWidth - activeRect.width) / 2,
+    behavior: 'smooth',
+  })
+}
+
+onMounted(() => {
+  saveStore.refresh().catch(() => {})
+  scrollActiveTab()
+})
+watch(() => router.currentRoute.value.path, scrollActiveTab)
+
+function onCommand(command) {
+  if (command === 'logout') {
+    auth.logout().then(() => router.push('/login'))
+  } else if (command === 'changePw') {
+    pwForm.old = pwForm.n1 = pwForm.n2 = ''
+    pwDialog.value = true
+  }
+}
+
+async function changePassword() {
+  if (pwForm.n1.length < 8) return ElMessage.warning('新密码至少 8 位')
+  if (pwForm.n1 !== pwForm.n2) return ElMessage.warning('两次输入的新密码不一致')
+  pwLoading.value = true
+  try {
+    await api('/auth/change_password', { method: 'POST', body: { old_password: pwForm.old, new_password: pwForm.n1 } })
+    ElMessage.success('密码已修改')
+    pwDialog.value = false
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    pwLoading.value = false
+  }
+}
+</script>

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#100c08" />
+    <title>DST 服务器管理面板</title>
+    <style>
+      html, body, #app { height: 100%; margin: 0; }
+      body { background: #100c08; color: #f1e3c1; }
+      .boot-screen { min-height: 100%; display: grid; place-items: center; padding: 24px; box-sizing: border-box; font-family: system-ui, sans-serif; background: radial-gradient(circle at 50% 40%, #2a1e12 0, #100c08 58%); }
+      .boot-card { display: flex; flex-direction: column; align-items: center; max-width: 420px; text-align: center; }
+      .boot-card strong { margin-top: 22px; font-size: 20px; font-weight: 500; letter-spacing: 2px; }
+      .boot-card p { margin: 12px 0 0; color: #c0ad88; font-size: 14px; line-height: 1.7; }
+      .boot-spinner { width: 34px; height: 34px; border: 2px solid #493720; border-top-color: #e0bd71; border-radius: 50%; animation: boot-spin .9s linear infinite; }
+      .boot-retry { margin-top: 22px; padding: 9px 24px; border: 1px solid #8a6d3d; border-radius: 2px; background: #2a1e12; color: #f4d992; font: inherit; cursor: pointer; }
+      .boot-retry:hover { background: #3d2c1b; }
+      .boot-retry:disabled { opacity: .6; cursor: wait; }
+      .boot-retry:focus-visible { outline: 2px solid #e0bd71; outline-offset: 3px; }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .boot-spinner { animation-duration: 2s; } }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div class="boot-screen" role="status" aria-live="polite">
+        <div class="boot-card">
+          <span class="boot-spinner" aria-hidden="true"></span>
+          <strong>正在载入服务器管理面板</strong>
+          <p>正在连接服务并载入界面资源，请稍候。</p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

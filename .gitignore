@@ -1,0 +1,30 @@
+# DST and SteamCMD installations
+/dst/
+/steamcmd/
+
+# Runtime data, saves, credentials and backups
+/panel/data/
+
+# Installed dependencies and generated frontend assets
+/panel/backend/.venv/
+/panel/frontend/node_modules/
+/panel/frontend/dist/
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Local administration and development helpers
+/kimi-sudo.sh
+/setup_root2.sh
+/setup_root3.sh
+/resize_swap.sh
+/panel/backend/tools/screenshot.py
+/panel/backend/tools/ktex2png.py
+
+# Logs, local media and temporary files
+*.log
+/*.png
+/*.mp4
+*.tmp
+.DS_Store

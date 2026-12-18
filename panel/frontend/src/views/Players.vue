@@ -1,0 +1,263 @@
+<template>
+  <div class="page players-page">
+    <div class="page-header">
+      <div class="page-heading">
+        <div class="page-eyebrow">SURVIVORS</div>
+        <h1 class="page-title">玩家管理</h1>
+        <div class="page-desc">当前开服：{{ saveStore.activeName }}</div>
+      </div>
+      <div class="page-actions">
+        <span class="online-count"><i></i>{{ online.length }} 人在线</span>
+        <el-button size="small" @click="loadOnline">刷新</el-button>
+      </div>
+    </div>
+
+    <div class="players-layout">
+      <aside class="online-list" v-loading="loadingOnline">
+        <div class="online-list-title">正在冒险</div>
+        <div v-if="!online.length" class="online-empty">
+          <img src="/assets/dstui/icon_wilson.png?v=4" alt="" />
+          <p>当前没有玩家在线</p>
+        </div>
+        <button v-for="row in online" :key="row.userid" class="player-row"
+                :class="{ active: selectedPlayer?.userid === row.userid }" @click="selectedPlayer = row">
+          <span class="player-avatar"><img src="/assets/dstui/icon_wilson.png?v=4" alt="" /></span>
+          <span><strong>{{ row.name }}</strong><small>{{ notes[row.userid] || row.userid }}</small></span>
+          <em>{{ row.ping }} ms</em>
+        </button>
+      </aside>
+
+      <section v-if="selectedPlayer" class="player-detail">
+        <div class="player-portrait"><img src="/assets/dstui/icon_wilson.png?v=4" alt="" /></div>
+        <div class="page-eyebrow">SURVIVOR PROFILE</div>
+        <h2>{{ selectedPlayer.name }}</h2>
+        <div class="player-note">{{ notes[selectedPlayer.userid] || '暂无备注' }}</div>
+        <div class="player-facts">
+          <div class="kv"><span>Klei ID</span><b class="mono">{{ selectedPlayer.userid }}</b></div>
+          <div class="kv"><span>网络延迟</span><b>{{ selectedPlayer.ping }} ms</b></div>
+          <div class="kv"><span>当前状态</span><b class="online-text">正在世界中</b></div>
+        </div>
+        <div v-if="auth.can('players.manage')" class="player-actions">
+          <el-button size="small" @click="editNote(selectedPlayer)">编辑备注</el-button>
+          <el-button size="small" @click="addToList(selectedPlayer, 'whitelist')">加入白名单</el-button>
+          <el-button size="small" type="warning" @click="kickPlayer(selectedPlayer)">踢出世界</el-button>
+          <el-button size="small" type="danger" @click="banPlayer(selectedPlayer)">封禁玩家</el-button>
+        </div>
+      </section>
+      <el-empty v-else :description="online.length ? '选择玩家查看详情' : '当前没有玩家在线'" />
+    </div>
+
+    <section class="access-panel">
+      <el-tabs v-model="activeList">
+        <el-tab-pane v-for="(label, key) in listNames" :key="key" :label="label" :name="key">
+          <div class="access-toolbar">
+            <el-input v-model="newId[key]" placeholder="输入 Klei ID（KU_ 开头）" class="access-input"
+                      :disabled="!auth.can('players.manage')" @keyup.enter="addId(key)" />
+            <el-button type="primary" :disabled="!auth.can('players.manage')" @click="addId(key)">添加 ID</el-button>
+            <div class="spacer" />
+            <span v-if="dirty[key]" class="unsaved-hint">名单有未保存的更改</span>
+            <el-button :disabled="!auth.can('players.manage') || !dirty[key]" :loading="saving" @click="saveList(key)">保存名单</el-button>
+          </div>
+          <el-table :data="listRows(key)" empty-text="这份名单还是空的" class="mobile-cards access-table">
+            <el-table-column label="Klei ID" min-width="220" class-name="access-id-column">
+              <template #default="{ row }"><span class="mono">{{ row }}</span></template>
+            </el-table-column>
+            <el-table-column label="备注" min-width="160" class-name="access-note-column">
+              <template #default="{ row }">{{ notes[row] || '—' }}</template>
+            </el-table-column>
+            <el-table-column v-if="auth.can('players.manage')" label="操作" width="100" align="right" class-name="access-action-column">
+              <template #default="{ row }"><el-button link type="danger" @click="removeId(key, row)">移除</el-button></template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </section>
+  </div>
+</template>
+
+<script setup>
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { api } from '../api'
+import { useAuthStore } from '../store'
+import { useSaveStore } from '../saveStore'
+
+const saveStore = useSaveStore()
+const auth = useAuthStore()
+const online = ref([])
+const selectedPlayer = ref(null)
+const notes = ref({})
+const loadingOnline = ref(false)
+const activeList = ref('whitelist')
+const listNames = { whitelist: '白名单', blocklist: '黑名单', adminlist: '游戏管理员' }
+const lists = reactive({ whitelist: [], blocklist: [], adminlist: [] })
+const dirty = reactive({ whitelist: false, blocklist: false, adminlist: false })
+const newId = reactive({ whitelist: '', blocklist: '', adminlist: '' })
+const saving = ref(false)
+let timer = null
+
+async function loadOnline() {
+  loadingOnline.value = true
+  try {
+    const data = await api('/players/online')
+    online.value = data.players
+    selectedPlayer.value = online.value.find(player => player.userid === selectedPlayer.value?.userid) || online.value[0] || null
+  } catch { } finally {
+    loadingOnline.value = false
+  }
+}
+
+async function loadNotes() {
+  try { notes.value = (await api('/players/notes')).notes } catch { }
+}
+
+async function loadLists() {
+  for (const key of Object.keys(listNames)) {
+    try {
+      lists[key] = (await api(`/players/lists/${key}`)).ids
+      dirty[key] = false
+    } catch { }
+  }
+}
+
+function listRows(key) { return lists[key] }
+
+function addId(key) {
+  const id = newId[key].trim()
+  if (!id) return
+  if (!id.startsWith('KU_')) ElMessage.warning('Klei ID 一般以 KU_ 开头，请确认')
+  if (!lists[key].includes(id)) {
+    lists[key].push(id)
+    dirty[key] = true
+  }
+  newId[key] = ''
+}
+
+function removeId(key, id) {
+  lists[key] = lists[key].filter(value => value !== id)
+  dirty[key] = true
+}
+
+async function saveList(key) {
+  saving.value = true
+  try {
+    await api(`/players/lists/${key}`, { method: 'PUT', body: { ids: lists[key] } })
+    ElMessage.success(`${listNames[key]}已保存`)
+    dirty[key] = false
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    saving.value = false
+  }
+}
+
+function addToList(row, key) {
+  if (!lists[key].includes(row.userid)) {
+    lists[key].push(row.userid)
+    dirty[key] = true
+    ElMessage.success(`已加入${listNames[key]}，请点击“保存名单”生效`)
+  } else {
+    ElMessage.info('该玩家已在名单中')
+  }
+}
+
+function kickPlayer(row) {
+  ElMessageBox.confirm(`确定将 ${row.name} 踢出服务器？`, '踢出玩家', { type: 'warning' })
+    .then(async () => {
+      try {
+        await api('/players/kick', { method: 'POST', body: { userid: row.userid } })
+        ElMessage.success('已踢出')
+        setTimeout(loadOnline, 1500)
+      } catch (e) { ElMessage.error(e.message) }
+    }).catch(() => {})
+}
+
+function banPlayer(row) {
+  ElMessageBox.confirm(`确定封禁 ${row.name}（${row.userid}）？封禁后无法进入服务器。`, '封禁玩家',
+    { type: 'error', confirmButtonText: '封禁' })
+    .then(async () => {
+      try {
+        await api('/players/ban', { method: 'POST', body: { userid: row.userid } })
+        ElMessage.success('已封禁，并加入黑名单')
+        if (!dirty.blocklist) {
+          lists.blocklist = (await api('/players/lists/blocklist')).ids
+        }
+        setTimeout(loadOnline, 1500)
+      } catch (e) { ElMessage.error(e.message) }
+    }).catch(() => {})
+}
+
+function editNote(row) {
+  ElMessageBox.prompt('为该玩家设置备注名', '玩家备注', {
+    inputValue: notes.value[row.userid] || '', confirmButtonText: '保存', cancelButtonText: '取消',
+  }).then(async ({ value }) => {
+    try {
+      await api('/players/notes', { method: 'PUT', body: { userid: row.userid, note: value || '' } })
+      notes.value = { ...notes.value, [row.userid]: value }
+      ElMessage.success('备注已保存')
+    } catch (e) { ElMessage.error(e.message) }
+  }).catch(() => {})
+}
+
+onMounted(() => {
+  loadOnline()
+  loadNotes()
+  loadLists()
+  timer = setInterval(loadOnline, 15000)
+})
+onBeforeUnmount(() => clearInterval(timer))
+</script>
+
+<style scoped>
+.online-count { display: flex; align-items: center; gap: 7px; color: var(--success); }
+.online-count i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.players-layout { min-height: 280px; display: grid; grid-template-columns: minmax(300px, .9fr) minmax(0, 1.3fr); border: 1px solid var(--line-soft); }
+.online-list { padding: 14px 12px; background: rgba(28, 19, 11, .44); border-right: 1px solid var(--line-soft); }
+.online-list-title { padding: 5px 10px 13px; color: var(--gold); letter-spacing: 2px; }
+.player-row {
+  width: 100%; min-height: 62px; display: flex; align-items: center; gap: 11px; padding: 8px 10px;
+  color: var(--text); background: transparent; border: 0; border-top: 1px solid var(--line-soft); cursor: pointer; text-align: left;
+}
+.player-row:hover { background: rgba(216, 175, 98, .07); }
+.player-row.active { background: rgba(216, 175, 98, .12); box-shadow: 2px 0 var(--gold) inset; }
+.player-avatar { width: 40px; height: 40px; flex-shrink: 0; overflow: hidden; border: 1px solid var(--line-soft); border-radius: 50%; background: #21170e; }
+.player-avatar img { width: 100%; height: 100%; object-fit: contain; }
+.player-row > span:nth-child(2) { flex: 1; min-width: 0; }
+.player-row strong, .player-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-row strong { font-weight: 500; }
+.player-row small { margin-top: 4px; color: var(--muted); font-size: 11px; }
+.player-row em { color: var(--text-dim); font: normal 11px ui-monospace, monospace; }
+.online-empty { padding: 32px 16px; color: var(--text-dim); text-align: center; }
+.online-empty img { width: 65px; height: 80px; object-fit: contain; opacity: .5; }
+.online-empty small { color: var(--muted); }
+.player-detail { padding: 26px 32px; text-align: center; }
+.player-portrait { width: 88px; height: 88px; margin: 0 auto 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 50%; background: #21170e; }
+.player-portrait img { width: 100%; height: 100%; object-fit: contain; }
+.player-detail h2 { margin: 4px 0; color: var(--cream); font-size: 27px; font-weight: 500; overflow-wrap: anywhere; }
+.player-note { color: var(--muted); }
+.player-facts { max-width: 460px; margin: 18px auto; padding: 8px 18px; text-align: left; background: rgba(27, 19, 11, .38); border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
+.online-text { color: var(--success) !important; }
+.player-actions { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
+.access-panel { margin-top: 20px; padding: 18px 22px; background: rgba(29, 20, 12, .35); border: 1px solid var(--line-soft); }
+.access-toolbar { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; }
+.access-input { width: 300px; }
+.unsaved-hint { color: var(--gold); font-size: 12px; }
+@media (max-width: 760px) {
+  .players-layout { grid-template-columns: 1fr; }
+  .online-list { max-height: 300px; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--line-soft); }
+  .player-detail { padding: 22px 14px; }
+  .access-panel { padding: 14px 10px; }
+  .access-toolbar { flex-wrap: wrap; }
+  .access-toolbar .spacer { display: none; }
+  .access-input { width: 100%; flex: 1 0 100%; }
+  .access-toolbar > .el-button:last-child { margin-left: auto; }
+  .unsaved-hint { flex: 1 0 100%; }
+  .access-table :deep(.el-table__row) { grid-template-columns: minmax(0, 1fr) auto; border-bottom: 1px solid var(--line-soft); }
+  .access-table :deep(.el-table__row:last-child) { border-bottom: 0; }
+  .access-table :deep(.access-id-column) { grid-column: 1; grid-row: 1; }
+  .access-table :deep(.access-note-column) { grid-column: 1; grid-row: 2; color: var(--muted); font-size: 13px; }
+  .access-table :deep(.access-note-column .cell)::before { content: '备注：'; }
+  .access-table :deep(.access-action-column) { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+  .access-table :deep(.access-id-column .mono) { overflow-wrap: anywhere; }
+}
+</style>

@@ -1,0 +1,253 @@
+"""基于 tmux 的 DST 分片进程管理。
+
+每个分片运行在独立 tmux 会话中（面板重启不影响游戏进程）：
+- 启动：tmux 内 exec 服务器二进制，stdout/stderr 追加到 shard 目录 panel_console.log
+- 控制台指令：tmux send-keys 写入 stdin，从 panel_console.log 增量读取输出
+- 停止：c_save() + c_shutdown(true) 优雅关服，超时后强制 kill
+"""
+import os
+import shlex
+import signal
+import subprocess
+import threading
+import time
+
+from .. import config
+from . import paths
+
+CONSOLE_LOG = "panel_console.log"
+_console_locks = {shard: threading.Lock() for shard in config.SHARDS}
+
+
+class ProcessError(Exception):
+    pass
+
+
+def session_name(shard: str) -> str:
+    return f"dst_{config.get('cluster_name')}_{shard}"
+
+
+def _run(args, check=False) -> subprocess.CompletedProcess:
+    return subprocess.run(args, capture_output=True, text=True, check=check)
+
+
+def tmux_available() -> bool:
+    try:
+        return _run(["tmux", "-V"]).returncode == 0
+    except OSError:
+        return False
+
+
+def session_exists(shard: str) -> bool:
+    try:
+        return _run(["tmux", "has-session", "-t", session_name(shard)]).returncode == 0
+    except OSError:
+        return False
+
+
+def get_pid(shard: str):
+    """从 pid 文件读取并校验进程存活。"""
+    try:
+        with open(paths.pid_file(shard)) as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            if b"dontstarve" not in f.read():
+                return None
+    except OSError:
+        return None
+    return pid
+
+
+def is_running(shard: str) -> bool:
+    return session_exists(shard) and get_pid(shard) is not None
+
+
+def console_log_path(shard: str) -> str:
+    return os.path.join(paths.shard_dir(shard), CONSOLE_LOG)
+
+
+def start(shard: str):
+    from . import updater
+    if updater.is_updating():
+        raise ProcessError("游戏正在更新，请等待更新完成后再启动")
+    if shard not in config.SHARDS:
+        raise ProcessError(f"未知分片: {shard}")
+    if not tmux_available():
+        raise ProcessError("未安装或无法运行 tmux，无法管理游戏进程")
+    if not os.path.exists(config.SERVER_BIN):
+        raise ProcessError("游戏服务端未安装（缺少服务器二进制文件）")
+    if not paths.cluster_exists():
+        paths.ensure_cluster_skeleton()
+    if is_running(shard):
+        raise ProcessError(f"{shard} 已在运行")
+
+    log_offset = _file_size(console_log_path(shard))
+    bin_ = shlex.quote(config.SERVER_BIN)
+    # 服务器二进制会自行 chdir 到 ../data，因此工作目录必须是 bin64
+    workdir = os.path.dirname(config.SERVER_BIN)
+    cmd = (f"cd {shlex.quote(workdir)} && "
+           f"echo $$ > {shlex.quote(paths.pid_file(shard))}; "
+           f"exec {bin_} -console -cluster {shlex.quote(config.get('cluster_name'))} "
+           f"-shard {shard} >> {shlex.quote(console_log_path(shard))} 2>&1")
+    r = _run(["tmux", "new-session", "-d", "-s", session_name(shard), cmd])
+    if r.returncode != 0:
+        raise ProcessError(f"tmux 启动失败: {r.stderr.strip()}")
+
+    # 等待进程真正起来
+    for _ in range(50):
+        if get_pid(shard):
+            return log_offset
+        if not session_exists(shard):
+            raise ProcessError("服务器进程启动后立即退出，请查看日志")
+        time.sleep(0.2)
+    raise ProcessError("服务器进程启动超时")
+
+
+def send_keys(shard: str, text: str):
+    if not session_exists(shard):
+        raise ProcessError(f"{shard} 未在运行")
+    r = _run(["tmux", "send-keys", "-t", session_name(shard), "-l", "--", text])
+    if r.returncode != 0:
+        raise ProcessError(f"发送指令失败: {r.stderr.strip()}")
+    _run(["tmux", "send-keys", "-t", session_name(shard), "Enter"])
+
+
+def _file_size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def read_from(path: str, offset: int) -> str:
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            data = f.read()
+        return data.decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def exec_console(shard: str, command: str, timeout: float = 3.0) -> str:
+    """发送 Lua 控制台指令并捕获输出（通过 console 日志增量）。"""
+    if shard not in config.SHARDS:
+        raise ProcessError(f"未知分片: {shard}")
+    with _console_locks[shard]:
+        log = console_log_path(shard)
+        offset = _file_size(log)
+        send_keys(shard, command)
+        deadline = time.time() + timeout
+        last_size = offset
+        time.sleep(0.3)
+        while time.time() < deadline:
+            size = _file_size(log)
+            if size > last_size:
+                last_size = size
+                time.sleep(0.25)  # 等待输出写完
+                continue
+            if size > offset:
+                break
+            time.sleep(0.1)
+        return read_from(log, offset).strip()
+
+
+def stop(shard: str, save: bool = True, timeout: int = 120):
+    if not session_exists(shard):
+        return
+    if save and get_pid(shard):
+        try:
+            send_keys(shard, "c_save()")
+            time.sleep(2)
+            send_keys(shard, "c_shutdown(true)")
+        except ProcessError:
+            pass
+    deadline = time.time() + (timeout if save else 5)
+    while time.time() < deadline:
+        if not session_exists(shard):
+            return
+        time.sleep(1)
+    # 超时强杀
+    pid = get_pid(shard)
+    _run(["tmux", "kill-session", "-t", session_name(shard)])
+    if pid:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def restart(shard: str):
+    stop(shard, save=True)
+    start(shard)
+
+
+def wait_master_ready(timeout: int = 120, since_offset: int = 0) -> bool:
+    """等待 Master 世界生成/加载完成（只检查 since_offset 之后的日志）。"""
+    log = console_log_path("Master")
+    markers = ("Sim started", "Serializing world", "Server registered")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with open(log, "rb") as f:
+                if _file_size(log) < since_offset:
+                    since_offset = 0
+                f.seek(since_offset)
+                content = f.read().decode("utf-8", errors="replace")
+            if any(m in content for m in markers):
+                return True
+        except OSError:
+            pass
+        if not session_exists("Master"):
+            return False
+        time.sleep(2)
+    return False
+
+
+def tail_log(shard: str, lines: int = 200) -> str:
+    for path in (paths.server_log(shard), console_log_path(shard)):
+        if os.path.exists(path):
+            break
+    else:
+        return ""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - 512 * 1024))
+            data = f.read().decode("utf-8", errors="replace")
+        return "\n".join(data.splitlines()[-lines:])
+    except OSError as e:
+        return f"<读取日志失败: {e}>"
+
+
+def proc_stats(pid: int):
+    """返回 (utime+stime jiffies, rss_bytes)。"""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            parts = f.read().rsplit(")", 1)[1].split()
+        jiffies = int(parts[11]) + int(parts[12])  # utime + stime
+        rss = int(parts[21]) * os.sysconf("SC_PAGE_SIZE")
+        return jiffies, rss
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def system_stats():
+    """(cpu_jiffies_total, cpu_jiffies_idle, mem_total_mb, mem_avail_mb)"""
+    with open("/proc/stat") as f:
+        fields = f.readline().split()[1:]
+    vals = [int(x) for x in fields]
+    total = sum(vals)
+    idle = vals[3] + vals[4]  # idle + iowait
+    mem_total = mem_avail = 0
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemTotal:"):
+                mem_total = int(line.split()[1]) // 1024
+            elif line.startswith("MemAvailable:"):
+                mem_avail = int(line.split()[1]) // 1024
+    return total, idle, mem_total, mem_avail

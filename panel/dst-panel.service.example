@@ -1,0 +1,17 @@
+[Unit]
+Description=DST Web Admin Panel
+After=network.target
+
+[Service]
+Type=simple
+User=steam
+Group=steam
+WorkingDirectory=__BACKEND_DIR__
+ExecStart=__BACKEND_DIR__/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080
+Restart=always
+RestartSec=5
+# 只杀主进程：面板重启/停止不影响 tmux 中的游戏分片
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
