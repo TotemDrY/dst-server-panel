@@ -230,8 +230,7 @@ button:focus-visible, a:focus-visible {
   background-image: linear-gradient(rgba(70, 51, 28, .7), rgba(70, 51, 28, .7)), url('/assets/cardboard.png?v=4');
   background-size: auto, 560px;
   background-clip: padding-box;
-  border: 22px solid transparent;
-  border-image: url('/assets/dstui/server_panel.png?v=4') 75 / 22px / 0 stretch;
+  border: 0;
   box-shadow: 0 14px 42px rgba(0, 0, 0, .45);
 }
 .page-header {
@@ -563,8 +562,7 @@ button:focus-visible, a:focus-visible {
   background-color: var(--panel);
   background-image: linear-gradient(rgba(70, 51, 28, .94), rgba(70, 51, 28, .94)), url('/assets/cardboard.png?v=4');
   background-clip: padding-box;
-  border: 16px solid transparent;
-  border-image: url('/assets/dstui/server_panel.png?v=4') 75 / 16px / 0 stretch;
+  border: 0;
   border-radius: 0;
   box-shadow: 0 18px 60px #000;
 }
@@ -646,8 +644,7 @@ button:focus-visible, a:focus-visible {
   background-color: var(--panel);
   background-image: linear-gradient(rgba(67, 48, 26, .92), rgba(67, 48, 26, .92)), url('/assets/cardboard.png?v=4');
   background-clip: padding-box;
-  border: 20px solid transparent;
-  border-image: url('/assets/dstui/server_panel.png?v=4') 75 / 20px / 0 stretch;
+  border: 0;
 }
 .login-logo { margin: -8px auto 10px; text-align: center; }
 .login-logo img { display: block; width: 100%; max-width: 290px; margin: auto; filter: sepia(.25) drop-shadow(0 4px 8px #000); }
@@ -690,7 +687,7 @@ button:focus-visible, a:focus-visible {
   .game-tab { min-width: 86px; height: 44px; flex-basis: 86px; padding: 6px 10px 8px; scroll-snap-align: center; }
   .game-tab span { left: -.5px; top: 1px; font-size: 15px; letter-spacing: 1px; }
   .main-area { padding: 12px 5px 0; background-attachment: scroll; }
-  .page { min-height: calc(100vh - 220px); padding: 18px 16px 24px; border-width: 12px; border-image-width: 12px; }
+  .page { min-height: calc(100vh - 220px); padding: 18px 16px 24px; }
   .page-header { align-items: flex-start; margin-bottom: 18px; }
   .page-heading { flex-basis: 160px; }
   .page-title { font-size: 22px; }
@@ -720,7 +717,7 @@ button:focus-visible, a:focus-visible {
   .mobile-cards .el-table__empty-block { width: 100% !important; min-height: 100px; }
   .console-output, .log-view { height: 52vh; }
   .cycle-select { width: 160px; }
-  .login-card.el-card { padding: 24px 18px 20px; border-width: 14px; border-image-width: 14px; }
+  .login-card.el-card { padding: 24px 18px 20px; }
   .login-logo img { max-width: 240px; }
   .el-upload, .el-upload-dragger { width: 100%; }
 }
@@ -730,7 +727,7 @@ button:focus-visible, a:focus-visible {
   .page-header { gap: 10px; }
   .page-title { letter-spacing: 2px; }
   .toolbar .el-radio-group, .page-header > .el-radio-group { max-width: 100%; }
-  .el-dialog, .el-message-box { padding: 14px; border-width: 10px; border-image-width: 10px; }
+  .el-dialog, .el-message-box { padding: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
