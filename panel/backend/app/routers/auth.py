@@ -32,7 +32,7 @@ def login(body: LoginBody, request: Request, response: Response):
     security.clear_login_fails(key)
     token = security.create_session(row["id"])
     response.set_cookie(deps.SESSION_COOKIE, token, max_age=security.SESSION_TTL,
-                        httponly=True, samesite="lax")
+                        httponly=True, samesite="lax", secure=request.url.scheme == "https")
     return {"user": _user_dict(security.get_session_user(token))}
 
 
@@ -41,7 +41,7 @@ def logout(request: Request, response: Response):
     token = request.cookies.get(deps.SESSION_COOKIE, "")
     if token:
         security.destroy_session(token)
-    response.delete_cookie(deps.SESSION_COOKIE)
+    response.delete_cookie(deps.SESSION_COOKIE, secure=request.url.scheme == "https")
     return {"ok": True}
 
 

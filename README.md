@@ -132,6 +132,16 @@ npm run build
 sudo systemctl restart dst-panel
 ```
 
+## 公网 HTTPS 部署
+
+面向公网时，建议使用 Nginx 或 Caddy 在面板前提供 HTTPS，并将请求反向代理到 `127.0.0.1:8080`。代理需要传递 `Host` 和 `X-Forwarded-Proto` 请求头；面板在 HTTPS 请求下会自动为会话 Cookie 添加 `Secure` 属性。面板端口可仅对本机或内网开放。
+
+## 许可证与第三方素材
+
+项目原创代码使用 [MIT License](LICENSE)。本项目是免费的非官方工具，与 Klei Entertainment 无隶属或背书关系。
+
+Klei 素材依据其 [Mod & Player Creation Policy](https://www.klei.com/mod-player-creation-policy) 用于免费的公开 Player Creation，不随 MIT License 授权。字体和其他第三方组件的出处与许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
 ## 版本控制说明
 
 `panel/data/`、DST 与 SteamCMD 安装文件、虚拟环境、`node_modules`、前端 `dist`、日志和本地管理脚本均不会纳入 Git。迁移到新机器时应重新安装依赖并构建前端，再按原部署流程恢复存档。
