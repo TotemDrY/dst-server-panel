@@ -188,7 +188,7 @@ def restart(shard: str):
 def wait_master_ready(timeout: int = 120, since_offset: int = 0) -> bool:
     """等待 Master 世界生成/加载完成（只检查 since_offset 之后的日志）。"""
     log = console_log_path("Master")
-    markers = ("Sim started", "Serializing world", "Server registered")
+    markers = ("Sim started", "Sim paused", "Sim unpaused", "Serializing world", "Server registered")
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
