@@ -93,6 +93,8 @@ def _target_shards(shard: str) -> list:
 
 @router.post("/start")
 def start(body: ShardActionBody, user=Depends(deps.require_permission("server.control"))):
+    if process.restart_running():
+        raise HTTPException(status_code=409, detail="服务器正在重启，请等待完成后再启动")
     targets = _target_shards(body.shard)
     started, errors = [], []
     for s in targets:
@@ -111,23 +113,23 @@ def start(body: ShardActionBody, user=Depends(deps.require_permission("server.co
 
 @router.post("/stop")
 def stop(body: ShardActionBody, user=Depends(deps.require_permission("server.control"))):
+    if process.restart_running():
+        raise HTTPException(status_code=409, detail="服务器正在重启，请等待完成后再停止")
     targets = _target_shards(body.shard)
     for s in targets:
         process.stop(s, save=body.save)
     return {"stopped": targets}
 
 
-@router.post("/restart")
+@router.get("/restart")
+def restart_status(user=Depends(deps.require_permission("dashboard.view"))):
+    return process.get_restart_status()
+
+
+@router.post("/restart", status_code=202)
 def restart(body: ShardActionBody, user=Depends(deps.require_permission("server.control"))):
     targets = _target_shards(body.shard)
-    for s in targets:
-        process.stop(s, save=body.save)
-    for s in targets:
-        offset = process.start(s)
-        if s == "Master" and len(targets) > 1:
-            if not process.wait_master_ready(timeout=120, since_offset=offset or 0):
-                raise process.ProcessError("Master 未在 120 秒内就绪，请查看服务器日志")
-    return {"restarted": targets}
+    return process.start_restart(targets, save=body.save)
 
 
 @router.get("/version")

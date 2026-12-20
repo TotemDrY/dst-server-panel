@@ -185,10 +185,10 @@ def restart(shard: str):
     start(shard)
 
 
-def wait_master_ready(timeout: int = 120, since_offset: int = 0) -> bool:
-    """等待 Master 世界生成/加载完成（只检查 since_offset 之后的日志）。"""
-    log = console_log_path("Master")
-    markers = ("Sim started", "Sim paused", "Sim unpaused", "Serializing world", "Server registered")
+def wait_shard_ready(shard: str, timeout: int = 120, since_offset: int = 0) -> str:
+    """等待分片世界加载完成；成功返回空字符串，失败返回具体原因。"""
+    log = console_log_path(shard)
+    markers = ("Sim started", "Sim paused", "Sim unpaused")
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -197,14 +197,95 @@ def wait_master_ready(timeout: int = 120, since_offset: int = 0) -> bool:
                     since_offset = 0
                 f.seek(since_offset)
                 content = f.read().decode("utf-8", errors="replace")
+            if any(m in content for m in (
+                    "E_INVALID_TOKEN", "No auth token could be found.",
+                    "Your Server Will Not Start")):
+                return "Klei Token 无效或缺失，请在服务器设置中配置有效凭证"
             if any(m in content for m in markers):
-                return True
+                return ""
         except OSError:
             pass
-        if not session_exists("Master"):
-            return False
+        if not is_running(shard):
+            return f"{shard} 进程已退出，请查看服务器日志"
         time.sleep(2)
-    return False
+    return f"{shard} 未在 {timeout} 秒内在日志中报告世界就绪，请查看服务器日志"
+
+
+def wait_master_ready(timeout: int = 120, since_offset: int = 0) -> bool:
+    """等待 Master 世界生成/加载完成（只检查 since_offset 之后的日志）。"""
+    return not wait_shard_ready("Master", timeout, since_offset)
+
+
+_restart_lock = threading.Lock()
+_restart_job = {
+    "status": "idle",
+    "targets": [],
+    "restarted": [],
+    "current_shard": None,
+    "started_at": None,
+    "finished_at": None,
+    "message": "尚未执行重启",
+}
+
+
+def _set_restart_job(**values):
+    with _restart_lock:
+        _restart_job.update(values)
+
+
+def get_restart_status() -> dict:
+    with _restart_lock:
+        status = dict(_restart_job)
+        status["targets"] = list(_restart_job["targets"])
+        status["restarted"] = list(_restart_job["restarted"])
+    return status
+
+
+def restart_running() -> bool:
+    with _restart_lock:
+        return _restart_job["status"] == "running"
+
+
+def start_restart(targets: list, save: bool = True) -> dict:
+    if not paths.has_token():
+        raise ProcessError("尚未配置 Klei Token，请先在服务器设置中配置有效凭证")
+    with _restart_lock:
+        if _restart_job["status"] == "running":
+            raise ProcessError("已有重启任务正在进行，请等待完成")
+        _restart_job.update(
+            status="running", targets=list(targets), restarted=[],
+            current_shard=None, started_at=time.time(), finished_at=None,
+            message="正在准备重启")
+    thread = threading.Thread(target=_restart_worker, args=(list(targets), save), daemon=True)
+    thread.start()
+    return get_restart_status()
+
+
+def _restart_worker(targets: list, save: bool):
+    names = {"Master": "森林", "Caves": "洞穴"}
+    try:
+        for shard in targets:
+            _set_restart_job(current_shard=shard,
+                             message=f"正在保存并停止{names[shard]}分片")
+            stop(shard, save=save)
+        for shard in targets:
+            _set_restart_job(current_shard=shard,
+                             message=f"正在启动{names[shard]}分片")
+            offset = start(shard)
+            _set_restart_job(message=f"正在等待{names[shard]}世界加载完成")
+            error = wait_shard_ready(shard, timeout=120, since_offset=offset or 0)
+            if error:
+                raise ProcessError(f"{names[shard]}分片启动失败：{error}")
+            with _restart_lock:
+                _restart_job["restarted"].append(shard)
+        shard_text = "与".join(names[s] for s in targets)
+        _set_restart_job(status="success", current_shard=None, finished_at=time.time(),
+                         message=f"{shard_text}分片已重启并就绪")
+    except ProcessError as e:
+        _set_restart_job(status="failed", finished_at=time.time(), message=str(e))
+    except Exception as e:
+        _set_restart_job(status="failed", finished_at=time.time(),
+                         message=f"重启任务异常：{e}")
 
 
 def tail_log(shard: str, lines: int = 200) -> str:

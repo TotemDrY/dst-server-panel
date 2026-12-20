@@ -206,9 +206,9 @@ function restartNow() {
     .then(async () => {
       try {
         await api('/server/restart', { method: 'POST', body: { shard: 'all' } })
-        ElMessage.success('重启指令已执行，正在返回总览')
         restartHint.value = false
-        await router.push('/dashboard')
+        ElMessage.info('服务器正在重启，总览页面会显示进度')
+        await router.push({ path: '/dashboard', query: { restart: 'world-settings' } })
       } catch (e) { ElMessage.error(e.message) }
     }).catch(() => {})
 }
