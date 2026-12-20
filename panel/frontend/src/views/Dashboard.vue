@@ -6,7 +6,7 @@
         <h1 class="page-title">世界总览</h1>
       </div>
       <div class="page-actions">
-        <el-button size="small" :loading="statusLoading" @click="loadStatus">刷新状态</el-button>
+        <el-button size="small" :loading="statusLoading" @click="loadStatus(true)">刷新状态</el-button>
       </div>
     </div>
 
@@ -22,7 +22,7 @@
     </el-alert>
 
     <el-alert v-if="restartState.status === 'running'" type="warning" :closable="false" class="dashboard-alert"
-              :title="restartState.message" description="总览会自动刷新，目标分片全部就绪后会提示重启结果。" />
+              :title="restartState.message" description="请等待分片就绪通知。" />
 
     <el-skeleton v-if="!status && statusLoading" animated :rows="6" class="dashboard-skeleton" />
 
@@ -166,9 +166,10 @@ const autoRefresh = ref(true)
 const bottomTab = ref('metrics')
 let chart = null
 let timer = null
+let statusRequestPending = false
 let restartPoll = null
 let trackRestart = false
-let restartFromSettings = false
+let restartCompletionMessage = ''
 
 const restartRunning = computed(() => restartState.value.status === 'running')
 const anyRunning = computed(() =>
@@ -193,16 +194,18 @@ function seasonName(season) {
   return { autumn: '秋', winter: '冬', spring: '春', summer: '夏' }[season] || season || '—'
 }
 
-async function loadStatus() {
-  if (statusLoading.value) return
-  statusLoading.value = true
+async function loadStatus(showLoading = true) {
+  if (statusRequestPending) return
+  statusRequestPending = true
+  if (showLoading) statusLoading.value = true
   try {
     status.value = await api('/server/status')
     statusError.value = ''
   } catch (e) {
     statusError.value = e.message
   } finally {
-    statusLoading.value = false
+    statusRequestPending = false
+    if (showLoading) statusLoading.value = false
   }
 }
 
@@ -210,7 +213,7 @@ async function act(action, shard) {
   acting.value = true
   if (action === 'restart') {
     trackRestart = true
-    restartFromSettings = false
+    restartCompletionMessage = ''
   }
   try {
     const result = await api(`/server/${action}`, { method: 'POST', body: { shard } })
@@ -218,10 +221,10 @@ async function act(action, shard) {
       restartState.value = result
       ElMessage.info('服务器正在重启，完成后会自动提示')
       startRestartPolling()
-      loadStatus()
+      loadStatus(false)
     } else {
       ElMessage.success({ start: '启动指令已执行', stop: '停止指令已执行' }[action])
-      setTimeout(loadStatus, 2000)
+      setTimeout(() => loadStatus(false), 2000)
     }
   } catch (e) {
     trackRestart = false
@@ -254,19 +257,19 @@ async function refreshRestartStatus() {
     restartState.value = job
     if (job.status === 'running') {
       if (!restartPoll) startRestartPolling()
-      loadStatus()
+      loadStatus(false)
       return
     }
     stopRestartPolling()
     if (trackRestart && job.status === 'success') {
-      ElMessage.success(restartFromSettings ? '重启完成，修改已应用' : job.message)
+      ElMessage.success(restartCompletionMessage || job.message)
     } else if (trackRestart && job.status === 'failed') {
       ElMessage.error(`重启失败：${job.message}`)
     }
     trackRestart = false
-    restartFromSettings = false
+    restartCompletionMessage = ''
     clearRestartQuery()
-    loadStatus()
+    loadStatus(false)
   } catch (e) {
     stopRestartPolling()
     trackRestart = false
@@ -342,15 +345,18 @@ function renderChart(series) {
 function resizeChart() { chart?.resize() }
 
 onMounted(() => {
-  restartFromSettings = route.query.restart === 'world-settings'
-  trackRestart = restartFromSettings
+  restartCompletionMessage = {
+    'world-settings': '重启完成，修改已应用',
+    migration: '重启完成，迁移配置已应用',
+  }[route.query.restart] || ''
+  trackRestart = !!restartCompletionMessage
   refreshRestartStatus()
-  loadStatus()
+  loadStatus(true)
   loadLogs()
   loadMetrics()
   timer = setInterval(() => {
     if (!autoRefresh.value) return
-    loadStatus()
+    loadStatus(false)
     loadMetrics()
     loadLogs()
   }, 15000)

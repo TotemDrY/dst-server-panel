@@ -111,7 +111,7 @@ const menuGroups = computed(() => [
   {
     label: '后台管理',
     items: [
-      ...(auth.can('saves.view') ? [{ path: '/saves', title: '存档' }] : []),
+      ...(auth.can('saves.view') ? [{ path: '/saves', title: '存档' }, { path: '/migration', title: '配置迁移' }] : []),
       ...(auth.can('users.manage') ? [{ path: '/users', title: '用户' }] : []),
     ],
   },

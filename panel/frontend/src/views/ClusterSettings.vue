@@ -70,6 +70,29 @@
             <li>复制生成的 Token 并粘贴到左侧</li>
           </ol>
         </div>
+        <div class="credential-library">
+          <div class="section-heading">
+            <h2>凭证库</h2><small>跨存档快速取用</small>
+            <el-button size="small" type="primary" @click="openCredentialDialog()">新增凭证</el-button>
+          </div>
+          <el-table :data="credentials" empty-text="还没有保存的凭证" class="credential-table">
+            <el-table-column label="名称" min-width="140">
+              <template #default="{ row }"><strong class="credential-name">{{ row.name }}</strong></template>
+            </el-table-column>
+            <el-table-column prop="preview" label="Token" min-width="170" />
+            <el-table-column prop="note" label="备注" min-width="150" show-overflow-tooltip />
+            <el-table-column label="最近使用" width="165">
+              <template #default="{ row }">{{ row.last_used_at ? formatTime(row.last_used_at) : '尚未使用' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="210" align="right">
+              <template #default="{ row }">
+                <el-button size="small" type="primary" @click="applyCredential(row)">用于当前存档</el-button>
+                <el-button size="small" text @click="openCredentialDialog(row)">编辑</el-button>
+                <el-button size="small" text type="danger" @click="removeCredential(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
       </section>
 
       <section v-else-if="activeSection === 'panel'" class="server-settings-content">
@@ -127,6 +150,20 @@
         </div>
       </section>
     </div>
+
+    <el-dialog v-model="credentialDialog" :title="editingCredentialId ? '编辑凭证' : '新增凭证'" width="500px" :close-on-click-modal="false">
+      <el-form label-position="top" @submit.prevent="saveCredential">
+        <el-form-item label="凭证名称"><el-input v-model="credentialForm.name" maxlength="64" placeholder="例如：主服务器" /></el-form-item>
+        <el-form-item v-if="!editingCredentialId" label="Klei Token">
+          <el-input v-model="credentialForm.token" type="textarea" :rows="4" placeholder="粘贴 pds-g^KU_... 格式的服务器 Token" />
+        </el-form-item>
+        <el-form-item label="备注（可选）"><el-input v-model="credentialForm.note" maxlength="200" show-word-limit /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="credentialDialog = false">取消</el-button>
+        <el-button type="primary" :loading="savingCredential" @click="saveCredential">保存到凭证库</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -149,6 +186,11 @@ const token = ref('')
 const saving = ref(false)
 const savingToken = ref(false)
 const savingPanel = ref(false)
+const credentials = ref([])
+const credentialDialog = ref(false)
+const editingCredentialId = ref('')
+const savingCredential = ref(false)
+const credentialForm = reactive({ name: '', token: '', note: '' })
 const activeSection = ref('cluster')
 const panelCfg = reactive({ auto_start_shards: false, cluster_name: '' })
 const gameVersion = ref({ running_shards: [] })
@@ -202,6 +244,7 @@ async function load() {
       if (version !== loadVersion) return
       panelCfg.auto_start_shards = config.auto_start_shards
       panelCfg.cluster_name = config.cluster_name
+      await loadCredentials()
     }
   } catch (e) {
     if (version === loadVersion) ElMessage.error(e.message)
@@ -233,6 +276,66 @@ async function saveToken() {
     ElMessage.error(e.message)
   } finally {
     savingToken.value = false
+  }
+}
+
+async function loadCredentials() {
+  if (!auth.can('settings.edit')) return
+  credentials.value = (await api('/credentials')).credentials
+}
+
+function openCredentialDialog(row = null) {
+  editingCredentialId.value = row?.id || ''
+  credentialForm.name = row?.name || ''
+  credentialForm.token = ''
+  credentialForm.note = row?.note || ''
+  credentialDialog.value = true
+}
+
+async function saveCredential() {
+  if (!credentialForm.name.trim()) return ElMessage.warning('请输入凭证名称')
+  if (!editingCredentialId.value && !credentialForm.token.trim()) return ElMessage.warning('请输入 Klei Token')
+  savingCredential.value = true
+  try {
+    const body = { name: credentialForm.name.trim(), note: credentialForm.note.trim() }
+    if (editingCredentialId.value) {
+      await api(`/credentials/${editingCredentialId.value}`, { method: 'PUT', body })
+    } else {
+      await api('/credentials', { method: 'POST', body: { ...body, token: credentialForm.token.trim() } })
+    }
+    credentialDialog.value = false
+    await loadCredentials()
+    ElMessage.success('凭证已保存')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    savingCredential.value = false
+  }
+}
+
+async function applyCredential(row) {
+  try {
+    await api(`/credentials/${row.id}/apply`, {
+      method: 'POST', body: { cluster: saveStore.working },
+    })
+    hasToken.value = true
+    await loadCredentials()
+    ElMessage.success(saveStore.isWorkingActive ? `已应用「${row.name}」，重启后生效` : `已应用「${row.name}」`)
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function removeCredential(row) {
+  try {
+    await ElMessageBox.confirm(`确定从凭证库删除「${row.name}」？已应用到存档的 Token 会继续保留。`, '删除凭证', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    })
+    await api(`/credentials/${row.id}`, { method: 'DELETE' })
+    await loadCredentials()
+    ElMessage.success('凭证已删除')
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message)
   }
 }
 
@@ -362,6 +465,11 @@ watch(() => saveStore.working, () => {
 .token-input { margin-bottom: 14px; }
 .token-guide { margin: 0; padding: 18px 18px 18px 38px; color: var(--text-dim); background: rgba(27, 19, 11, .38); line-height: 2; }
 .token-guide li { padding-left: 5px; margin-bottom: 8px; }
+.credential-library { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line-soft); }
+.credential-library .section-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.credential-library .section-heading .el-button { margin-left: auto; }
+.credential-name { color: var(--cream); font-weight: 500; }
+.credential-table { width: 100%; }
 .panel-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 0; border-bottom: 1px solid var(--line-soft); }
 .panel-setting-row strong { color: var(--cream); font-size: 17px; font-weight: 500; }
 .panel-setting-row p { margin: 6px 0 0; color: var(--muted); line-height: 1.6; }

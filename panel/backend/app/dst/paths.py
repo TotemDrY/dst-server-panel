@@ -43,9 +43,9 @@ def write_token(token: str):
     os.chmod(token_path(), 0o600)
 
 
-def list_file_path(name: str) -> str:
+def list_file_path(name: str, cluster: str = None) -> str:
     """whitelist.txt / blocklist.txt / adminlist.txt"""
-    return os.path.join(cluster_dir(), name)
+    return os.path.join(resolve_cluster_dir(cluster), name)
 
 
 def server_log(shard: str) -> str:

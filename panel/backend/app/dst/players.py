@@ -40,10 +40,10 @@ def _validate_id(userid: str) -> str:
     return userid
 
 
-def read_list(name: str) -> list:
+def read_list(name: str, cluster: str = None) -> list:
     if name not in LIST_FILES:
         raise PlayerError(f"未知名单: {name}")
-    path = paths.list_file_path(LIST_FILES[name])
+    path = paths.list_file_path(LIST_FILES[name], cluster)
     ids = []
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8", errors="replace") as f:
@@ -54,7 +54,7 @@ def read_list(name: str) -> list:
     return ids
 
 
-def write_list(name: str, ids: list):
+def write_list(name: str, ids: list, cluster: str = None):
     if name not in LIST_FILES:
         raise PlayerError(f"未知名单: {name}")
     clean = []
@@ -62,7 +62,7 @@ def write_list(name: str, ids: list):
         i = _validate_id(str(i))
         if i not in clean:
             clean.append(i)
-    path = paths.list_file_path(LIST_FILES[name])
+    path = paths.list_file_path(LIST_FILES[name], cluster)
     paths.backup_config_file(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:

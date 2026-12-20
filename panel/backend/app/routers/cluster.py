@@ -65,7 +65,7 @@ class ActivateBody(BaseModel):
 @router.post("/activate")
 def activate(body: ActivateBody, user=Depends(deps.require_permission("saves.activate"))):
     """把某个本地存档设为运行存档（下次开服生效），要求服务器已停止。"""
-    from ..dst import process
+    from ..dst import mods, process
     try:
         target = paths.resolve_cluster_dir(body.dir)
     except ValueError as e:
@@ -79,6 +79,7 @@ def activate(body: ActivateBody, user=Depends(deps.require_permission("saves.act
     cfg = config.load_config()
     cfg["cluster_name"] = body.dir
     config.save_config(cfg)
+    mods.regenerate_setup_file()
     return {"ok": True, "message": f"已设为开服存档 {body.dir}，启动服务器即生效"}
 
 

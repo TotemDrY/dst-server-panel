@@ -14,6 +14,8 @@ DB_PATH = os.path.join(DATA_DIR, "panel.db")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 CATALOG_PATH = os.path.join(DATA_DIR, "settings_catalog.json")
 PLAYER_NOTES_PATH = os.path.join(DATA_DIR, "player_notes.json")
+CREDENTIALS_PATH = os.path.join(DATA_DIR, "credentials.json")
+TEMPLATE_DIR = os.path.join(DATA_DIR, "config_templates")
 
 STEAMCMD = os.path.join(ROOT_DIR, "steamcmd", "steamcmd.sh")
 DST_INSTALL_DIR = os.path.join(ROOT_DIR, "dst")
@@ -43,7 +45,7 @@ DEFAULT_CONFIG = {
 
 
 def ensure_dirs():
-    for d in (DATA_DIR, BACKUP_DIR, CONFIG_BAK_DIR, KLEI_DIR):
+    for d in (DATA_DIR, BACKUP_DIR, CONFIG_BAK_DIR, TEMPLATE_DIR, KLEI_DIR):
         os.makedirs(d, exist_ok=True)
 
 

@@ -14,6 +14,7 @@ const routes = [
       { path: 'world', component: () => import('./views/WorldSettings.vue'), meta: { title: '世界设置', permission: 'world.view', scope: 'working' } },
       { path: 'mods', component: () => import('./views/Mods.vue'), meta: { title: 'Mod 管理', permission: 'mods.view', scope: 'working' } },
       { path: 'saves', component: () => import('./views/Saves.vue'), meta: { title: '存档管理', permission: 'saves.view', scope: 'saves' } },
+      { path: 'migration', component: () => import('./views/Migration.vue'), meta: { title: '配置迁移', permission: 'saves.view', scope: 'saves' } },
       { path: 'settings', component: () => import('./views/ClusterSettings.vue'), meta: { title: '服务器设置', permission: 'settings.view', scope: 'working' } },
       { path: 'users', component: () => import('./views/Users.vue'), meta: { title: '用户与分组', permission: 'users.manage', scope: 'panel' } },
     ],

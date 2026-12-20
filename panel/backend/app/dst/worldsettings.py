@@ -89,6 +89,17 @@ def get_effective_settings(shard: str, cluster: str = None) -> dict:
             "preset": data.get("preset") or data.get("worldgen_preset", "")}
 
 
+def write_override(shard: str, data: dict, cluster: str = None):
+    if shard not in config.SHARDS or not isinstance(data, dict):
+        raise ValueError("世界配置格式不正确")
+    path = _override_path(shard, cluster)
+    paths.backup_config_file(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("KLEI     1\n")
+        f.write(luaparse.dumps(data, header="-- 由 DST Web Panel 管理，手动修改请注意备份"))
+
+
 def update_settings(shard: str, settings: dict, cluster: str = None):
     """更新 overrides 中的 settings 键（保留非 catalog 键不动），写回文件。"""
     if shard not in config.SHARDS:

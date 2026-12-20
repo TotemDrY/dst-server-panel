@@ -12,8 +12,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import config, db, security
-from .dst import metrics, mods, paths, players, process, saves
-from .routers import auth, cluster, console, mods as mods_router
+from .dst import credentials, metrics, mods, paths, players, process, saves, transfer
+from .routers import auth, cluster, console, library, mods as mods_router
 from .routers import players as players_router
 from .routers import saves as saves_router
 from .routers import server, users, worldsettings
@@ -38,11 +38,13 @@ async def cache_static_assets(request, call_next):
 
 for r in (auth.router, users.router, server.router, console.router,
           players_router.router, worldsettings.router, saves_router.router,
-          mods_router.router, cluster.router):
+          mods_router.router, cluster.router, library.router):
     app.include_router(r, prefix="/api")
 
 
 @app.exception_handler(process.ProcessError)
+@app.exception_handler(credentials.CredentialError)
+@app.exception_handler(transfer.TransferError)
 @app.exception_handler(saves.SaveError)
 @app.exception_handler(mods.ModError)
 @app.exception_handler(players.PlayerError)

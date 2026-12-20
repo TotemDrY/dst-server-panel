@@ -206,6 +206,14 @@ def import_modoverrides(shard: str, content: bytes, cluster: str = None) -> dict
             "local_mods": local_mods, "added": added, "removed": removed}
 
 
+def replace_modoverrides(shard: str, data: dict, cluster: str = None):
+    if shard not in config.SHARDS or not isinstance(data, dict):
+        raise ModError("Mod 配置格式不正确")
+    with _write_lock:
+        _write_modoverrides(shard, data, cluster)
+        regenerate_setup_file()
+
+
 def sync_modoverrides(source: str, target: str, cluster: str = None) -> int:
     if source not in config.SHARDS or target not in config.SHARDS or source == target:
         raise ModError("同步源和目标必须是两个不同的分片")
