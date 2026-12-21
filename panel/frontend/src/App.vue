@@ -1,6 +1,6 @@
 <template>
   <el-config-provider :locale="zhCn">
-    <div v-if="!auth.loaded || auth.loading || auth.loadError" class="boot-screen" role="status" aria-live="polite">
+    <div v-if="!auth.loaded || (auth.loading && !auth.user) || auth.loadError" class="boot-screen" role="status" aria-live="polite">
       <div class="boot-card">
         <span v-if="!auth.loadError" class="boot-spinner" aria-hidden="true"></span>
         <strong>{{ auth.loadError ? '面板暂时未能载入' : '正在载入服务器管理面板' }}</strong>

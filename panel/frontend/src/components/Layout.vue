@@ -1,7 +1,8 @@
 <template>
   <div class="app-shell">
+    <div v-if="routeLoading" class="route-progress" role="progressbar" aria-label="正在载入页面"><span /></div>
     <header class="topbar">
-      <router-link to="/dashboard" class="brand">
+      <router-link to="/dashboard" class="brand" @pointerenter="prefetchRoute('/dashboard')" @focus="prefetchRoute('/dashboard')">
         <img src="/assets/dstui/icon_campfire.png?v=4" alt="" />
         <span class="brand-copy">
           <strong>饥荒联机版</strong>
@@ -42,7 +43,8 @@
           <span class="nav-group-label">{{ group.label }}</span>
           <div class="nav-group-items">
             <router-link v-for="item in group.items" :key="item.path" :to="item.path"
-                         class="game-tab" :class="{ active: isActive(item.path) }">
+                         class="game-tab" :class="{ active: isActive(item.path) }"
+                         @pointerenter="prefetchRoute(item.path)" @focus="prefetchRoute(item.path)">
               <span>{{ item.title }}</span>
             </router-link>
           </div>
@@ -50,9 +52,9 @@
       </nav>
     </div>
 
-    <main class="main-area">
+    <main class="main-area" ref="mainEl">
       <router-view v-slot="{ Component }">
-        <transition name="page-fade" mode="out-in">
+        <transition name="page-fade" mode="out-in" @after-enter="resetScroll">
           <component :is="Component" :key="$route.path" />
         </transition>
       </router-view>
@@ -73,23 +75,55 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
+import { useServerStore } from '../serverStore'
 import { api } from '../api'
+import { prefetchRoute } from '../router'
 
 const auth = useAuthStore()
 const saveStore = useSaveStore()
+const serverStore = useServerStore()
 const router = useRouter()
 const pwDialog = ref(false)
 const pwLoading = ref(false)
 const tabsEl = ref(null)
+const mainEl = ref(null)
+const routeLoading = ref(false)
 const pwForm = reactive({ old: '', n1: '', n2: '' })
 
 const scope = computed(() => router.currentRoute.value.meta.scope || 'active')
+let routeProgressTimer = null
+
+function finishRouteLoading() {
+  clearTimeout(routeProgressTimer)
+  routeProgressTimer = null
+  routeLoading.value = false
+}
+
+const removeBefore = router.beforeEach((to, from) => {
+  if (to.path === from.path) return
+  clearTimeout(routeProgressTimer)
+  routeProgressTimer = setTimeout(() => { routeLoading.value = true }, 160)
+})
+const removeAfter = router.afterEach(finishRouteLoading)
+const removeError = router.onError(finishRouteLoading)
+
+function resetScroll() {
+  mainEl.value?.scrollTo({ top: 0 })
+}
+
+onBeforeUnmount(() => {
+  removeBefore()
+  removeAfter()
+  removeError()
+  finishRouteLoading()
+  serverStore.stopPolling()
+})
 
 const menuGroups = computed(() => [
   {
@@ -136,6 +170,7 @@ async function scrollActiveTab() {
 
 onMounted(() => {
   saveStore.refresh().catch(() => {})
+  if (auth.can('dashboard.view')) serverStore.refresh()
   scrollActiveTab()
 })
 watch(() => router.currentRoute.value.path, scrollActiveTab)

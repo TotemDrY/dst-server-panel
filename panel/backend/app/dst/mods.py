@@ -250,6 +250,7 @@ def regenerate_setup_file():
 # modinfo 求值环境：locale 模拟游戏客户端语言（简体中文），
 # 使 `L and "English" or "中文"` 这类多语言分支取中文
 MODINFO_LOCALE = {"locale": "zh"}
+MODMETA_CACHE_VERSION = 2
 
 
 def _build_symbols(text: str) -> dict:
@@ -305,6 +306,14 @@ def _balanced_block(text: str, start: int) -> str:
                     i += m.end() + close.end()
                     continue
         elif c == "-" and text[i:i + 2] == "--":
+            block_comment = re.match(r"--\[(=*)\[", text[i:])
+            if block_comment:
+                close = re.search(r"\]" + block_comment.group(1) + r"\]",
+                                  text[i + block_comment.end():])
+                if not close:
+                    raise luaparse.LuaParseError("块注释未闭合")
+                i += block_comment.end() + close.end()
+                continue
             nl = text.find("\n", i)
             if nl == -1:
                 break
@@ -425,6 +434,34 @@ def _cleanup_prefetch_copy(workshop_id: str):
             return
 
 
+def _normalize_config_options(value) -> list:
+    if isinstance(value, dict):
+        if "name" in value:
+            value = [value]
+        elif all(isinstance(key, int) for key in value):
+            value = [value[key] for key in sorted(value)]
+        else:
+            return []
+    if not isinstance(value, list):
+        return []
+    normalized = []
+    for option in value:
+        if not isinstance(option, dict) or not isinstance(option.get("name"), str):
+            continue
+        option = dict(option)
+        choices = option.get("options")
+        if isinstance(choices, dict):
+            if all(isinstance(key, int) for key in choices):
+                choices = [choices[key] for key in sorted(choices)]
+            else:
+                choices = []
+        if not isinstance(choices, list):
+            choices = []
+        option["options"] = [choice for choice in choices if isinstance(choice, dict)]
+        normalized.append(option)
+    return normalized
+
+
 def get_mod_meta(workshop_id: str) -> dict:
     """从已下载的 modinfo.lua 读取名称/版本/配置项定义，带缓存。
 
@@ -449,7 +486,8 @@ def get_mod_meta(workshop_id: str) -> dict:
     try:
         with open(cache_file) as f:
             cached = json.load(f)
-        if cached.get("_mtime") == mtime:
+        if (cached.get("_mtime") == mtime
+                and cached.get("_cache_version") == MODMETA_CACHE_VERSION):
             return cached
     except (OSError, json.JSONDecodeError):
         pass
@@ -460,10 +498,12 @@ def get_mod_meta(workshop_id: str) -> dict:
     meta = {
         "_downloaded": True,
         "_mtime": mtime,
+        "_cache_version": MODMETA_CACHE_VERSION,
         "name": _extract_scalar(text, "name", symbols) or f"workshop-{workshop_id}",
         "version": str(_extract_scalar(text, "version", symbols) or ""),
         "description": (str(_extract_scalar(text, "description", symbols) or ""))[:500],
-        "config_options": _extract_table(text, "configuration_options", symbols) or [],
+        "config_options": _normalize_config_options(
+            _extract_table(text, "configuration_options", symbols)),
     }
     os.makedirs(cache_dir, exist_ok=True)
     try:

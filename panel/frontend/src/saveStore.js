@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { api } from './api'
 
+let refreshPromise = null
+
 /**
  * 存档上下文（全局共享）：
  * - 开服存档(active)：面板启动/停止的集群，仪表盘/控制台/玩家管理作用于它
@@ -23,13 +25,22 @@ export const useSaveStore = defineStore('save', {
   },
   actions: {
     async refresh() {
-      const data = await api('/cluster/local')
-      this.clusters = data.clusters
-      if (!this.working || !this.clusters.find(c => c.dir === this.working)) {
-        this.working = data.active || this.clusters[0]?.dir || ''
-        localStorage.setItem('dst_working_save', this.working)
+      if (refreshPromise) return refreshPromise
+      const request = (async () => {
+        const data = await api('/cluster/local')
+        this.clusters = data.clusters
+        if (!this.working || !this.clusters.find(c => c.dir === this.working)) {
+          this.working = data.active || this.clusters[0]?.dir || ''
+          localStorage.setItem('dst_working_save', this.working)
+        }
+        this.loaded = true
+      })()
+      refreshPromise = request
+      try {
+        return await request
+      } finally {
+        if (refreshPromise === request) refreshPromise = null
       }
-      this.loaded = true
     },
     setWorking(dir) {
       this.working = dir

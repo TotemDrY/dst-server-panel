@@ -69,11 +69,13 @@
           </el-select>
         </div>
         <div class="option-field">
-          <label>名单应用方式</label>
-          <el-radio-group v-model="form.list_mode">
-            <el-radio-button value="merge">合并保留</el-radio-button>
-            <el-radio-button value="replace">完全替换</el-radio-button>
-          </el-radio-group>
+          <label id="list-mode-label">名单应用方式</label>
+          <div class="list-mode-actions" role="group" aria-labelledby="list-mode-label">
+            <el-button :type="form.list_mode === 'merge' ? 'primary' : 'default'"
+                       :aria-pressed="form.list_mode === 'merge'" @click="form.list_mode = 'merge'">合并保留</el-button>
+            <el-button :type="form.list_mode === 'replace' ? 'primary' : 'default'"
+                       :aria-pressed="form.list_mode === 'replace'" @click="form.list_mode = 'replace'">完全替换</el-button>
+          </div>
         </div>
       </div>
 
@@ -140,9 +142,11 @@ import { useRouter } from 'vue-router'
 import { api, downloadUrl } from '../api'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
+import { useServerStore } from '../serverStore'
 
 const auth = useAuthStore()
 const saveStore = useSaveStore()
+const serverStore = useServerStore()
 const router = useRouter()
 const templates = ref([])
 const credentials = ref([])
@@ -241,7 +245,8 @@ async function apply() {
     const result = await api('/migration/apply', { method: 'POST', body: payload() })
     if (result.restart_required && restartAfter.value && auth.can('server.control')) {
       try {
-        await api('/server/restart', { method: 'POST', body: { shard: 'all' } })
+        const restartJob = await api('/server/restart', { method: 'POST', body: { shard: 'all' } })
+        serverStore.track(restartJob, '重启完成，迁移配置已应用')
         await router.push({ path: '/dashboard', query: { restart: 'migration' } })
         return
       } catch (e) {
@@ -325,8 +330,12 @@ onMounted(async () => {
     if (!saveStore.loaded) await saveStore.refresh()
     form.source_id = saveStore.activeDir || saveStore.clusters[0]?.dir || ''
     form.target_cluster = saveStore.clusters.find(cluster => cluster.dir !== form.source_id)?.dir || ''
-    await loadTemplates()
-    if (auth.can('settings.edit')) credentials.value = (await api('/credentials')).credentials
+    await Promise.all([
+      loadTemplates(),
+      auth.can('settings.edit')
+        ? api('/credentials').then(data => { credentials.value = data.credentials })
+        : Promise.resolve(),
+    ])
   } catch (e) {
     ElMessage.error(e.message)
   }
@@ -355,6 +364,8 @@ onMounted(async () => {
 .transfer-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 22px; }
 .option-field label { display: block; margin-bottom: 9px; color: var(--text-dim); font-size: 12px; }
 .option-field .el-select { width: 100%; }
+.list-mode-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.list-mode-actions .el-button { min-width: 112px; margin: 0; }
 .transfer-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line-soft); }
 .change-badge { margin-left: 6px; color: var(--gold); font-size: 11px; }
 .preview-note { margin-bottom: 12px; }

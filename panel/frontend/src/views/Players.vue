@@ -8,7 +8,7 @@
       </div>
       <div class="page-actions">
         <span class="online-count"><i></i>{{ online.length }} 人在线</span>
-        <el-button size="small" @click="loadOnline">刷新</el-button>
+        <el-button size="small" :loading="loadingOnline" @click="loadOnline(true)">刷新</el-button>
       </div>
     </div>
 
@@ -95,14 +95,18 @@ const dirty = reactive({ whitelist: false, blocklist: false, adminlist: false })
 const newId = reactive({ whitelist: '', blocklist: '', adminlist: '' })
 const saving = ref(false)
 let timer = null
+let onlineRequestPending = false
 
-async function loadOnline() {
-  loadingOnline.value = true
+async function loadOnline(showLoading = false) {
+  if (onlineRequestPending) return
+  onlineRequestPending = true
+  if (showLoading) loadingOnline.value = true
   try {
     const data = await api('/players/online')
     online.value = data.players
     selectedPlayer.value = online.value.find(player => player.userid === selectedPlayer.value?.userid) || online.value[0] || null
   } catch { } finally {
+    onlineRequestPending = false
     loadingOnline.value = false
   }
 }
@@ -112,12 +116,12 @@ async function loadNotes() {
 }
 
 async function loadLists() {
-  for (const key of Object.keys(listNames)) {
+  await Promise.all(Object.keys(listNames).map(async key => {
     try {
       lists[key] = (await api(`/players/lists/${key}`)).ids
       dirty[key] = false
     } catch { }
-  }
+  }))
 }
 
 function listRows(key) { return lists[key] }
@@ -200,10 +204,12 @@ function editNote(row) {
 }
 
 onMounted(() => {
-  loadOnline()
+  loadOnline(true)
   loadNotes()
   loadLists()
-  timer = setInterval(loadOnline, 15000)
+  timer = setInterval(() => {
+    if (!document.hidden) loadOnline()
+  }, 15000)
 })
 onBeforeUnmount(() => clearInterval(timer))
 </script>

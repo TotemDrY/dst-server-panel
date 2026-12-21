@@ -33,8 +33,8 @@
         <h2>{{ status.cluster_name }}</h2>
         <div class="world-meta">游戏版本 {{ status.version || '未知' }}<span>·</span>森林与洞穴</div>
       </div>
-      <div class="world-state" :class="restartRunning ? 'partial' : allRunning ? 'online' : anyRunning ? 'partial' : 'offline'">
-        <span class="state-dot"></span>{{ restartRunning ? '世界重启中' : allRunning ? '世界运行中' : anyRunning ? '部分分片运行' : '服务器已停止' }}
+      <div class="world-state" :class="operationRunning ? 'partial' : allRunning ? 'online' : anyRunning ? 'partial' : 'offline'">
+        <span class="state-dot"></span>{{ operationRunning ? `世界${operationName}中` : allRunning ? '世界运行中' : anyRunning ? '部分分片运行' : '服务器已停止' }}
       </div>
       <div class="world-facts">
         <div><strong>{{ (status.game?.online && status.shards.Master.running) ? status.game.days ?? '--' : '--' }}</strong><span>生存天数</span></div>
@@ -42,12 +42,12 @@
         <div><strong>{{ (status.game?.online && status.shards.Master.running) ? status.game.players_online ?? 0 : 0 }}</strong><span>在线玩家</span></div>
       </div>
       <div class="world-actions" v-if="auth.can('server.control')">
-        <el-button v-if="!anyRunning" type="primary" size="large" :loading="acting" :disabled="restartRunning" @click="act('start', 'all')">
+        <el-button v-if="!anyRunning" type="primary" size="large" :loading="acting" :disabled="operationRunning" @click="act('start', 'all')">
           <el-icon><VideoPlay /></el-icon>启动世界
         </el-button>
         <template v-else>
-          <el-button :loading="acting" :disabled="restartRunning" @click="act('restart', 'all')"><el-icon><RefreshRight /></el-icon>重启</el-button>
-          <el-button type="danger" :loading="acting" :disabled="restartRunning" @click="confirmStop('all')"><el-icon><SwitchButton /></el-icon>停止</el-button>
+          <el-button :loading="acting" :disabled="operationRunning" @click="act('restart', 'all')"><el-icon><RefreshRight /></el-icon>重启</el-button>
+          <el-button type="danger" :loading="acting" :disabled="operationRunning" @click="confirmStop('all')"><el-icon><SwitchButton /></el-icon>停止</el-button>
         </template>
       </div>
     </section>
@@ -69,18 +69,18 @@
               </div>
               <div class="realm-technical">PID {{ status.shards[s].pid }} · 端口 {{ status.shards[s].port }}</div>
             </template>
-            <div v-else class="realm-sleeping">分片未启动</div>
+            <div v-else class="realm-sleeping">{{ shardStarting(s) ? '分片正在启动，等待就绪' : '分片未启动' }}</div>
           </div>
           <div class="realm-side">
-            <span class="running-label" :class="{ on: status.shards[s].running }">
-              {{ status.shards[s].running ? '运行中' : '已停止' }}
+            <span class="running-label" :class="{ on: status.shards[s].running && !shardStarting(s), starting: shardStarting(s) }">
+              {{ shardStarting(s) ? (operationName === '启动' ? '启动中' : '重启中') : status.shards[s].running ? '运行中' : '已停止' }}
             </span>
             <div v-if="auth.can('server.control')" class="realm-actions">
               <el-button v-if="!status.shards[s].running" size="small" type="primary" :loading="acting"
-                         :disabled="restartRunning" @click="act('start', s)">启动</el-button>
+                         :disabled="operationRunning" @click="act('start', s)">启动</el-button>
               <template v-else>
-                <el-button size="small" text :loading="acting" :disabled="restartRunning" @click="act('restart', s)">重启</el-button>
-                <el-button size="small" text type="danger" :loading="acting" :disabled="restartRunning" @click="confirmStop(s)">停止</el-button>
+                <el-button size="small" text :loading="acting" :disabled="operationRunning" @click="act('restart', s)">重启</el-button>
+                <el-button size="small" text type="danger" :loading="acting" :disabled="operationRunning" @click="confirmStop(s)">停止</el-button>
               </template>
             </div>
           </div>
@@ -135,7 +135,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, nextTick } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, nextTick, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { RefreshRight, SwitchButton, VideoPlay } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -145,14 +145,18 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers'
 import { api } from '../api'
 import { useAuthStore } from '../store'
+import { useServerStore } from '../serverStore'
 
 echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
 const auth = useAuthStore()
+const serverStore = useServerStore()
 const route = useRoute()
 const router = useRouter()
 const status = ref(null)
-const restartState = ref({ status: 'idle', message: '' })
+const restartState = computed(() => serverStore.job || {
+  status: 'idle', operation: '', targets: [], restarted: [], message: '',
+})
 const statusLoading = ref(false)
 const statusError = ref('')
 const acting = ref(false)
@@ -167,15 +171,24 @@ const bottomTab = ref('metrics')
 let chart = null
 let timer = null
 let statusRequestPending = false
-let restartPoll = null
-let trackRestart = false
-let restartCompletionMessage = ''
+let metricsRequestPending = false
+let logsRequestPending = false
+let metricsRefreshQueued = false
+let logsRefreshQueued = false
+let logsLoaded = false
+let metricsSeries = null
 
-const restartRunning = computed(() => restartState.value.status === 'running')
+const operationRunning = computed(() => restartState.value.status === 'running')
+const operationName = computed(() => restartState.value.operation === 'start' ? '启动' : '重启')
 const anyRunning = computed(() =>
   status.value && (status.value.shards.Master.running || status.value.shards.Caves.running))
 const allRunning = computed(() =>
   status.value && status.value.shards.Master.running && status.value.shards.Caves.running)
+
+function shardStarting(shard) {
+  return operationRunning.value && restartState.value.targets.includes(shard) &&
+    !restartState.value.restarted.includes(shard)
+}
 
 function fmtMb(mb) {
   if (mb === undefined || mb === null) return '—'
@@ -211,37 +224,21 @@ async function loadStatus(showLoading = true) {
 
 async function act(action, shard) {
   acting.value = true
-  if (action === 'restart') {
-    trackRestart = true
-    restartCompletionMessage = ''
-  }
   try {
     const result = await api(`/server/${action}`, { method: 'POST', body: { shard } })
-    if (action === 'restart') {
-      restartState.value = result
-      ElMessage.info('服务器正在重启，完成后会自动提示')
-      startRestartPolling()
+    if (action === 'start' || action === 'restart') {
+      serverStore.track(result)
+      ElMessage.info(action === 'start' ? '服务器正在启动，分片就绪后会自动提示' : '服务器正在重启，完成后会自动提示')
       loadStatus(false)
     } else {
-      ElMessage.success({ start: '启动指令已执行', stop: '停止指令已执行' }[action])
+      ElMessage.success('停止指令已执行')
       setTimeout(() => loadStatus(false), 2000)
     }
   } catch (e) {
-    trackRestart = false
     ElMessage.error(e.message)
   } finally {
     acting.value = false
   }
-}
-
-function stopRestartPolling() {
-  clearInterval(restartPoll)
-  restartPoll = null
-}
-
-function startRestartPolling() {
-  stopRestartPolling()
-  restartPoll = setInterval(refreshRestartStatus, 2000)
 }
 
 function clearRestartQuery() {
@@ -249,32 +246,6 @@ function clearRestartQuery() {
   const query = { ...route.query }
   delete query.restart
   router.replace({ path: route.path, query })
-}
-
-async function refreshRestartStatus() {
-  try {
-    const job = await api('/server/restart')
-    restartState.value = job
-    if (job.status === 'running') {
-      if (!restartPoll) startRestartPolling()
-      loadStatus(false)
-      return
-    }
-    stopRestartPolling()
-    if (trackRestart && job.status === 'success') {
-      ElMessage.success(restartCompletionMessage || job.message)
-    } else if (trackRestart && job.status === 'failed') {
-      ElMessage.error(`重启失败：${job.message}`)
-    }
-    trackRestart = false
-    restartCompletionMessage = ''
-    clearRestartQuery()
-    loadStatus(false)
-  } catch (e) {
-    stopRestartPolling()
-    trackRestart = false
-    ElMessage.error(e.message)
-  }
 }
 
 function confirmStop(shard) {
@@ -285,21 +256,45 @@ function confirmStop(shard) {
 }
 
 async function loadLogs() {
+  if (logsRequestPending) {
+    logsRefreshQueued = true
+    return
+  }
+  logsRequestPending = true
   try {
     const { log } = await api(`/server/logs?shard=${logShard.value}&lines=300`)
     logs.value = log
+    logsLoaded = true
     if (logAuto.value) {
       await nextTick()
       if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
     }
-  } catch { }
+  } catch { } finally {
+    logsRequestPending = false
+    if (logsRefreshQueued) {
+      logsRefreshQueued = false
+      loadLogs()
+    }
+  }
 }
 
 async function loadMetrics() {
+  if (metricsRequestPending) {
+    metricsRefreshQueued = true
+    return
+  }
+  metricsRequestPending = true
   try {
     const { series } = await api(`/server/metrics?hours=${metricHours.value}`)
-    renderChart(series)
-  } catch { }
+    metricsSeries = series
+    if (bottomTab.value === 'metrics' && chartEl.value) renderChart(series)
+  } catch { } finally {
+    metricsRequestPending = false
+    if (metricsRefreshQueued) {
+      metricsRefreshQueued = false
+      loadMetrics()
+    }
+  }
 }
 
 function renderChart(series) {
@@ -344,28 +339,45 @@ function renderChart(series) {
 
 function resizeChart() { chart?.resize() }
 
+watch(bottomTab, async tab => {
+  await nextTick()
+  if (tab === 'logs') {
+    if (!logsLoaded) loadLogs()
+    return
+  }
+  if (metricsSeries) renderChart(metricsSeries)
+  else loadMetrics()
+})
+
+watch(() => serverStore.job?.status, (next, previous) => {
+  if (next === previous) return
+  loadStatus(false)
+  if (next === 'success' && previous === 'running') clearRestartQuery()
+})
+watch(() => serverStore.job?.current_shard, (next, previous) => {
+  if (next !== previous) loadStatus(false)
+})
+
 onMounted(() => {
-  restartCompletionMessage = {
+  const completionMessage = {
     'world-settings': '重启完成，修改已应用',
     migration: '重启完成，迁移配置已应用',
   }[route.query.restart] || ''
-  trackRestart = !!restartCompletionMessage
-  refreshRestartStatus()
+  if (completionMessage) serverStore.setCompletionMessage(completionMessage)
+  serverStore.refresh()
   loadStatus(true)
-  loadLogs()
   loadMetrics()
   timer = setInterval(() => {
-    if (!autoRefresh.value) return
+    if (document.hidden || !autoRefresh.value) return
     loadStatus(false)
-    loadMetrics()
-    loadLogs()
+    if (bottomTab.value === 'metrics') loadMetrics()
+    else loadLogs()
   }, 15000)
   window.addEventListener('resize', resizeChart)
 })
 
 onBeforeUnmount(() => {
   clearInterval(timer)
-  stopRestartPolling()
   window.removeEventListener('resize', resizeChart)
   chart?.dispose()
 })
@@ -424,6 +436,7 @@ onBeforeUnmount(() => {
 .realm-side { display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
 .running-label { color: var(--muted); font-size: 12px; }
 .running-label.on { color: var(--success); }
+.running-label.starting { color: var(--gold-bright); }
 .realm-actions { display: flex; gap: 4px; }
 .realm-actions .el-button + .el-button { margin-left: 0; }
 .resource-item { margin: 20px 0; }

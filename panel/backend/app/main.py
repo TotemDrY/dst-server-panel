@@ -82,11 +82,8 @@ def _auto_start_shards():
     def _start():
         time.sleep(3)
         try:
-            offset = process.start("Master")
-            if not process.wait_master_ready(timeout=120, since_offset=offset or 0):
-                raise process.ProcessError("Master 未在 120 秒内就绪")
-            process.start("Caves")
-            log.info("已按配置自动启动游戏分片")
+            process.start_startup(list(config.SHARDS))
+            log.info("已按配置创建游戏分片启动任务")
         except process.ProcessError as e:
             log.error("自动启动分片失败: %s", e)
     threading.Thread(target=_start, daemon=True).start()

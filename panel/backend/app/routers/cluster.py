@@ -93,6 +93,7 @@ def get_ini(cluster: str = Query(None), user=Depends(deps.require_permission("se
             raise HTTPException(status_code=404, detail="该存档缺少 cluster.ini")
     ini = clusterini.read_ini(os.path.join(cdir, "cluster.ini"))
     is_admin = deps.has_permission(user, "settings.edit")
+    password = ini.get("NETWORK", {}).get("cluster_password", "")
     fields = []
     for section, key, label, ftype in EDITABLE_FIELDS:
         value = ini.get(section, {}).get(key, "")
@@ -100,7 +101,10 @@ def get_ini(cluster: str = Query(None), user=Depends(deps.require_permission("se
             value = "********" if value else ""
         fields.append({"section": section, "key": key, "label": label,
                        "type": ftype, "value": value})
-    return {"fields": fields, "has_token": paths.has_token(cdir)}
+    return {"fields": fields, "has_token": paths.has_token(cdir),
+            "server_port": config.SHARD_PORTS["Master"],
+            "has_password": bool(password),
+            "connection_password": password if is_admin else ""}
 
 
 class IniBody(BaseModel):

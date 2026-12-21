@@ -56,7 +56,7 @@
         <div v-if="!modList.length" class="mod-empty">尚未添加任何模组</div>
         <button v-for="row in modList" :key="row.mod_key" class="mod-list-item"
                 :class="{ active: selectedMod?.mod_key === row.mod_key }" @click="selectedMod = row">
-          <span class="mod-list-icon"><img :src="workshopFor(row)?.preview_url || '/assets/dstui/icon_purplegem.png?v=4'" alt="" @error="useFallbackIcon" /></span>
+          <span class="mod-list-icon"><img :src="workshopFor(row)?.preview_url || '/assets/dstui/icon_purplegem.png?v=4'" alt="" loading="lazy" decoding="async" @error="useFallbackIcon" /></span>
           <span class="mod-list-copy">
             <strong>{{ displayName(row) }}</strong>
             <small>{{ row.local ? '本地模组' : 'workshop-' + row.workshop_id }}</small>
@@ -66,7 +66,7 @@
       </aside>
 
       <section v-if="selectedMod" class="mod-detail">
-        <div class="mod-detail-art"><img :src="selectedWorkshop?.preview_url || '/assets/dstui/icon_purplegem.png?v=4'" alt="" @error="useFallbackIcon" /></div>
+        <div class="mod-detail-art"><img :src="selectedWorkshop?.preview_url || '/assets/dstui/icon_purplegem.png?v=4'" alt="" decoding="async" @error="useFallbackIcon" /></div>
         <div class="mod-detail-title">
           <div class="page-eyebrow">{{ selectedMod.local ? 'LOCAL MOD' : 'WORKSHOP MOD' }}</div>
           <h2>{{ displayName(selectedMod) }}</h2>
@@ -547,7 +547,15 @@ function isDefaultValue(option) {
 
 function applyMeta(meta) {
   activeMeta.value = meta
-  configOptions.value = meta.config_options || []
+  const options = Array.isArray(meta.config_options) ? meta.config_options : []
+  configOptions.value = options
+    .filter(option => option && typeof option === 'object' && typeof option.name === 'string')
+    .map(option => ({
+      ...option,
+      options: Array.isArray(option.options)
+        ? option.options.filter(choice => choice && typeof choice === 'object')
+        : [],
+    }))
   const values = {}
   for (const option of configOptions.value) {
     values[option.name] = activeMod.value.config?.[option.name] !== undefined
@@ -652,7 +660,8 @@ onBeforeUnmount(() => clearInterval(pollTimer))
 .sync-warning { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 14px; padding: 14px 16px; color: var(--gold-bright); background: rgba(89, 58, 23, .4); border: 1px solid var(--line); }
 .sync-warning strong { font-weight: 500; }
 .sync-warning p { margin: 5px 0 0; color: var(--text-dim); font-size: 12px; }
-.sync-actions { display: flex; flex-shrink: 0; }
+.sync-actions { display: flex; flex-shrink: 0; gap: 6px; flex-wrap: wrap; }
+.sync-actions .el-button + .el-button { margin-left: 0; }
 .mod-id-input { width: 260px; }
 .mods-alert { margin-bottom: 16px; }
 .mod-browser { min-height: 500px; display: grid; grid-template-columns: minmax(300px, .85fr) minmax(0, 1.4fr); border: 1px solid var(--line-soft); }
@@ -725,6 +734,7 @@ onBeforeUnmount(() => clearInterval(pollTimer))
   .mods-toolbar { flex-wrap: wrap; }
   .mod-options { align-items: flex-start; flex-direction: column; gap: 5px; }
   .sync-warning { align-items: flex-start; flex-direction: column; }
+  .sync-actions { width: 100%; }
   .mod-id-input { width: 100%; order: 3; }
   .mod-detail-art { width: 64px; height: 64px; }
   .mod-detail-art img { width: 48px; height: 48px; }

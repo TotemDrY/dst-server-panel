@@ -219,12 +219,13 @@ def wait_master_ready(timeout: int = 120, since_offset: int = 0) -> bool:
 _restart_lock = threading.Lock()
 _restart_job = {
     "status": "idle",
+    "operation": None,
     "targets": [],
     "restarted": [],
     "current_shard": None,
     "started_at": None,
     "finished_at": None,
-    "message": "尚未执行重启",
+    "message": "尚未执行启动或重启",
 }
 
 
@@ -246,28 +247,39 @@ def restart_running() -> bool:
         return _restart_job["status"] == "running"
 
 
-def start_restart(targets: list, save: bool = True) -> dict:
+def _start_operation(targets: list, save: bool, operation: str) -> dict:
     if not paths.has_token():
         raise ProcessError("尚未配置 Klei Token，请先在服务器设置中配置有效凭证")
+    label = "启动" if operation == "start" else "重启"
     with _restart_lock:
         if _restart_job["status"] == "running":
-            raise ProcessError("已有重启任务正在进行，请等待完成")
+            raise ProcessError("已有启动或重启任务正在进行，请等待完成")
         _restart_job.update(
-            status="running", targets=list(targets), restarted=[],
+            status="running", operation=operation, targets=list(targets), restarted=[],
             current_shard=None, started_at=time.time(), finished_at=None,
-            message="正在准备重启")
-    thread = threading.Thread(target=_restart_worker, args=(list(targets), save), daemon=True)
+            message=f"正在准备{label}")
+    thread = threading.Thread(target=_operation_worker, args=(list(targets), save, operation), daemon=True)
     thread.start()
     return get_restart_status()
 
 
-def _restart_worker(targets: list, save: bool):
+def start_restart(targets: list, save: bool = True) -> dict:
+    return _start_operation(targets, save, "restart")
+
+
+def start_startup(targets: list) -> dict:
+    return _start_operation(targets, False, "start")
+
+
+def _operation_worker(targets: list, save: bool, operation: str):
     names = {"Master": "森林", "Caves": "洞穴"}
+    label = "启动" if operation == "start" else "重启"
     try:
-        for shard in targets:
-            _set_restart_job(current_shard=shard,
-                             message=f"正在保存并停止{names[shard]}分片")
-            stop(shard, save=save)
+        if operation == "restart":
+            for shard in targets:
+                _set_restart_job(current_shard=shard,
+                                 message=f"正在保存并停止{names[shard]}分片")
+                stop(shard, save=save)
         for shard in targets:
             _set_restart_job(current_shard=shard,
                              message=f"正在启动{names[shard]}分片")
@@ -280,12 +292,12 @@ def _restart_worker(targets: list, save: bool):
                 _restart_job["restarted"].append(shard)
         shard_text = "与".join(names[s] for s in targets)
         _set_restart_job(status="success", current_shard=None, finished_at=time.time(),
-                         message=f"{shard_text}分片已重启并就绪")
+                         message=f"{shard_text}分片已{label}并就绪")
     except ProcessError as e:
         _set_restart_job(status="failed", finished_at=time.time(), message=str(e))
     except Exception as e:
         _set_restart_job(status="failed", finished_at=time.time(),
-                         message=f"重启任务异常：{e}")
+                         message=f"{label}任务异常：{e}")
 
 
 def tail_log(shard: str, lines: int = 200) -> str:

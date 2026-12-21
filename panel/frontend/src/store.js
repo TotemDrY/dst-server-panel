@@ -9,7 +9,6 @@ export const useAuthStore = defineStore('auth', {
   },
   actions: {
     async fetchMe() {
-      this.loaded = false
       this.loading = true
       this.loadError = ''
       try {

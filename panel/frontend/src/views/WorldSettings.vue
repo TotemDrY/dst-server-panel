@@ -89,11 +89,13 @@ import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
+import { useServerStore } from '../serverStore'
 import CycleSelect from '../components/CycleSelect.vue'
 import SaveScopeSelect from '../components/SaveScopeSelect.vue'
 
 const auth = useAuthStore()
 const saveStore = useSaveStore()
+const serverStore = useServerStore()
 const router = useRouter()
 const cluster = computed(() => saveStore.working)
 const onlyModified = ref(false)
@@ -140,8 +142,10 @@ async function loadSettings() {
   loading.value = true
   restartHint.value = false
   try {
-    await loadCatalog()
-    const current = await api(`/worldsettings?shard=${shard.value}&cluster=${encodeURIComponent(cluster.value || '')}`)
+    const [, current] = await Promise.all([
+      loadCatalog(),
+      api(`/worldsettings?shard=${shard.value}&cluster=${encodeURIComponent(cluster.value || '')}`),
+    ])
     const merged = {}
     for (const group of catalog.value.groups || []) {
       for (const setting of group.settings) {
@@ -205,7 +209,8 @@ function restartNow() {
   })
     .then(async () => {
       try {
-        await api('/server/restart', { method: 'POST', body: { shard: 'all' } })
+        const result = await api('/server/restart', { method: 'POST', body: { shard: 'all' } })
+        serverStore.track(result, '重启完成，修改已应用')
         restartHint.value = false
         ElMessage.info('服务器正在重启，总览页面会显示进度')
         await router.push({ path: '/dashboard', query: { restart: 'world-settings' } })

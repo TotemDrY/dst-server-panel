@@ -30,6 +30,24 @@
 
       <section v-if="activeSection === 'cluster'" class="server-settings-content">
         <div class="section-heading"><h2>集群配置</h2><small>CLUSTER.INI</small></div>
+        <section class="direct-connect">
+          <div class="direct-connect-heading">
+            <strong>搜索不到服务器？</strong><span>通过森林分片直连</span>
+          </div>
+          <p>玩家进入游戏后按 <kbd>~</kbd> 打开控制台，粘贴连接代码并回车。</p>
+          <div class="direct-connect-actions">
+            <el-input v-model="connectionHost" class="connection-host" placeholder="服务器公网 IP 或域名" aria-label="直连服务器地址">
+              <template #prepend>直连地址</template>
+            </el-input>
+            <el-button type="primary" :disabled="!connectionHost.trim()" @click="copyConnectionCode">
+              <el-icon><CopyDocument /></el-icon>复制代码
+            </el-button>
+          </div>
+          <code class="connection-code">{{ connectionCode }}</code>
+          <p v-if="connectionHasPassword && auth.can('settings.edit')" class="connection-note">代码已包含当前保存的进服密码。</p>
+          <p v-else-if="connectionHasPassword" class="connection-note">服务器设有进服密码；当前分组没有密码查看权限，复制的代码不包含密码。</p>
+          <p class="connection-note">默认使用当前访问面板的地址；分享给公网玩家前请确认地址可从公网访问，并放行 UDP {{ connectionPort }} 端口。</p>
+        </section>
         <el-form label-position="top" class="cluster-form">
           <div v-for="f in fields" :key="f.section + '.' + f.key" class="cluster-field">
             <el-form-item :label="f.label">
@@ -70,12 +88,12 @@
             <li>复制生成的 Token 并粘贴到左侧</li>
           </ol>
         </div>
-        <div class="credential-library">
+        <div v-if="auth.can('settings.edit')" class="credential-library">
           <div class="section-heading">
             <h2>凭证库</h2><small>跨存档快速取用</small>
             <el-button size="small" type="primary" @click="openCredentialDialog()">新增凭证</el-button>
           </div>
-          <el-table :data="credentials" empty-text="还没有保存的凭证" class="credential-table">
+          <el-table :data="credentials" empty-text="还没有保存的凭证" class="credential-table mobile-cards">
             <el-table-column label="名称" min-width="140">
               <template #default="{ row }"><strong class="credential-name">{{ row.name }}</strong></template>
             </el-table-column>
@@ -84,7 +102,7 @@
             <el-table-column label="最近使用" width="165">
               <template #default="{ row }">{{ row.last_used_at ? formatTime(row.last_used_at) : '尚未使用' }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="210" align="right">
+            <el-table-column label="操作" width="210" align="right" class-name="credential-actions-column">
               <template #default="{ row }">
                 <el-button size="small" type="primary" @click="applyCredential(row)">用于当前存档</el-button>
                 <el-button size="small" text @click="openCredentialDialog(row)">编辑</el-button>
@@ -170,6 +188,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { CopyDocument } from '@element-plus/icons-vue'
 import { api } from '../api'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
@@ -192,6 +211,10 @@ const editingCredentialId = ref('')
 const savingCredential = ref(false)
 const credentialForm = reactive({ name: '', token: '', note: '' })
 const activeSection = ref('cluster')
+const connectionHost = ref(window.location.hostname || '')
+const connectionPort = ref(10999)
+const connectionPassword = ref('')
+const connectionHasPassword = ref(false)
 const panelCfg = reactive({ auto_start_shards: false, cluster_name: '' })
 const gameVersion = ref({ running_shards: [] })
 const checkingVersion = ref(false)
@@ -199,6 +222,11 @@ const updateState = reactive({ status: 'idle', attempt: 0, max_attempts: 3, mess
 const updateLogEl = ref(null)
 let updatePoll = null
 
+const connectionCode = computed(() => {
+  const args = [JSON.stringify(connectionHost.value.trim()), connectionPort.value]
+  if (connectionPassword.value) args.push(JSON.stringify(connectionPassword.value))
+  return `c_connect(${args.join(', ')})`
+})
 const updateLogText = computed(() => updateState.log.join('\n') || '正在等待 SteamCMD 输出…')
 const versionStatusText = computed(() => {
   if (gameVersion.value.updating) return gameVersion.value.operation === 'validate' ? '正在检查完整性' : '游戏更新中'
@@ -220,6 +248,37 @@ const updateDisabledReason = computed(() => {
   return ''
 })
 
+function fallbackCopy(text) {
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  textarea.style.pointerEvents = 'none'
+  document.body.appendChild(textarea)
+  try {
+    textarea.focus()
+    textarea.select()
+    return document.execCommand('copy')
+  } finally {
+    textarea.remove()
+  }
+}
+
+async function copyConnectionCode() {
+  if (!connectionHost.value.trim()) return ElMessage.warning('请输入服务器公网 IP 或域名')
+  try {
+    if (window.isSecureContext && navigator.clipboard) {
+      await navigator.clipboard.writeText(connectionCode.value)
+    } else if (!fallbackCopy(connectionCode.value)) {
+      throw new Error('copy failed')
+    }
+    ElMessage.success('连接代码已复制，可发送给玩家')
+  } catch {
+    ElMessage.error('复制失败，请手动选中连接代码复制')
+  }
+}
+
 function gameModeName(mode) {
   return { survival: '生存', relaxed: '轻松', wilderness: '荒野', lightsout: '暗无天日', endless: '无尽' }[mode] || mode
 }
@@ -237,14 +296,16 @@ async function load() {
     if (version !== loadVersion || dir !== saveStore.working) return
     fields.value = data.fields
     hasToken.value = data.has_token
+    connectionPort.value = data.server_port ?? 10999
+    connectionPassword.value = data.connection_password || ''
+    connectionHasPassword.value = !!data.has_password
     token.value = ''
     for (const field of data.fields) values[field.section + '.' + field.key] = field.value
     if (auth.can('settings.edit')) {
-      const { config } = await api('/cluster/panel')
+      const [panelResult] = await Promise.all([api('/cluster/panel'), loadCredentials()])
       if (version !== loadVersion) return
-      panelCfg.auto_start_shards = config.auto_start_shards
-      panelCfg.cluster_name = config.cluster_name
-      await loadCredentials()
+      panelCfg.auto_start_shards = panelResult.config.auto_start_shards
+      panelCfg.cluster_name = panelResult.config.cluster_name
     }
   } catch (e) {
     if (version === loadVersion) ElMessage.error(e.message)
@@ -257,6 +318,8 @@ async function saveIni() {
   saving.value = true
   try {
     const result = await api('/cluster/ini', { method: 'PUT', body: { values: { ...values }, cluster: saveStore.working } })
+    connectionPassword.value = values['NETWORK.cluster_password'] || ''
+    connectionHasPassword.value = !!connectionPassword.value
     ElMessage.success(result.message)
   } catch (e) {
     ElMessage.error(e.message)
@@ -449,6 +512,18 @@ watch(() => saveStore.working, () => {
 .server-settings-nav button small { display: block; margin-top: 3px; color: var(--muted); font: 10px 'Belisa Plumilla', 'LXGW WenKai', serif; letter-spacing: 1px; }
 .settings-nav-note { padding: 22px 12px; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .server-settings-content { min-width: 0; padding: 24px 28px; }
+.direct-connect { margin-bottom: 24px; padding: 16px 18px; background: rgba(24, 17, 10, .42); border: 1px solid var(--line-soft); }
+.direct-connect-heading { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.direct-connect-heading strong { color: var(--cream); font-size: 16px; font-weight: 500; }
+.direct-connect-heading span { color: var(--muted); font-size: 12px; }
+.direct-connect p { margin: 6px 0 14px; color: var(--text-dim); font-size: 13px; }
+.direct-connect kbd { padding: 1px 5px; color: var(--gold-bright); background: var(--panel-deep); border: 1px solid var(--line); font-family: inherit; }
+.direct-connect-actions { display: flex; align-items: center; gap: 10px; }
+.connection-host { flex: 1; max-width: 480px; }
+.direct-connect-actions .el-button { flex-shrink: 0; }
+.direct-connect-actions .el-icon { margin-right: 6px; }
+.connection-code { display: block; margin-top: 12px; padding: 10px 13px; overflow-x: auto; color: var(--gold-bright); background: #17110b; border: 1px solid var(--line-soft); font: 13px/1.5 ui-monospace, monospace; white-space: nowrap; user-select: all; }
+.direct-connect .connection-note { margin: 9px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .cluster-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; max-width: 940px; }
 .cluster-field :deep(.el-form-item) { margin-bottom: 19px; }
 .cluster-field :deep(.el-input), .cluster-field :deep(.el-input-number) { width: 100%; }
@@ -500,7 +575,15 @@ watch(() => saveStore.working, () => {
   .server-settings-nav button span { white-space: nowrap; }
   .settings-nav-note { display: none; }
   .server-settings-content { padding: 18px 12px; }
+  .direct-connect { padding: 14px 12px; }
+  .direct-connect-actions { align-items: stretch; flex-direction: column; }
+  .connection-host { width: 100%; max-width: none; }
   .settings-save-bar { align-items: flex-start; flex-direction: column; }
+  .credential-table :deep(.el-table__row) { grid-template-columns: minmax(0, 1fr); border-bottom: 1px solid var(--line-soft); }
+  .credential-table :deep(.el-table__row:last-child) { border-bottom: 0; }
+  .credential-table :deep(.credential-actions-column) { padding-top: 8px; }
+  .credential-table :deep(.credential-actions-column .cell) { display: flex; gap: 5px; flex-wrap: wrap; }
+  .credential-table :deep(.credential-actions-column .el-button) { margin: 0; }
   .game-version-grid { grid-template-columns: 1fr; }
   .game-update-actions, .game-update-message { align-items: flex-start; flex-direction: column; }
 }

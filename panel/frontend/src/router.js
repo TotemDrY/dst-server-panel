@@ -1,28 +1,62 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from './store'
 
+function lazy(load) {
+  let pending = null
+  return () => {
+    if (!pending) {
+      pending = load().catch(error => {
+        pending = null
+        throw error
+      })
+    }
+    return pending
+  }
+}
+
+const loaders = {
+  login: lazy(() => import('./views/Login.vue')),
+  layout: lazy(() => import('./components/Layout.vue')),
+  dashboard: lazy(() => import('./views/Dashboard.vue')),
+  console: lazy(() => import('./views/Console.vue')),
+  players: lazy(() => import('./views/Players.vue')),
+  world: lazy(() => import('./views/WorldSettings.vue')),
+  mods: lazy(() => import('./views/Mods.vue')),
+  saves: lazy(() => import('./views/Saves.vue')),
+  migration: lazy(() => import('./views/Migration.vue')),
+  settings: lazy(() => import('./views/ClusterSettings.vue')),
+  users: lazy(() => import('./views/Users.vue')),
+}
+
 const routes = [
-  { path: '/login', component: () => import('./views/Login.vue'), meta: { public: true } },
+  { path: '/login', component: loaders.login, meta: { public: true } },
   {
     path: '/',
-    component: () => import('./components/Layout.vue'),
+    component: loaders.layout,
     children: [
       { path: '', redirect: '/dashboard' },
-      { path: 'dashboard', component: () => import('./views/Dashboard.vue'), meta: { title: '运行状态', permission: 'dashboard.view', scope: 'active' } },
-      { path: 'console', component: () => import('./views/Console.vue'), meta: { title: '控制台', permission: 'console.execute', scope: 'active' } },
-      { path: 'players', component: () => import('./views/Players.vue'), meta: { title: '玩家管理', permission: 'players.view', scope: 'active' } },
-      { path: 'world', component: () => import('./views/WorldSettings.vue'), meta: { title: '世界设置', permission: 'world.view', scope: 'working' } },
-      { path: 'mods', component: () => import('./views/Mods.vue'), meta: { title: 'Mod 管理', permission: 'mods.view', scope: 'working' } },
-      { path: 'saves', component: () => import('./views/Saves.vue'), meta: { title: '存档管理', permission: 'saves.view', scope: 'saves' } },
-      { path: 'migration', component: () => import('./views/Migration.vue'), meta: { title: '配置迁移', permission: 'saves.view', scope: 'saves' } },
-      { path: 'settings', component: () => import('./views/ClusterSettings.vue'), meta: { title: '服务器设置', permission: 'settings.view', scope: 'working' } },
-      { path: 'users', component: () => import('./views/Users.vue'), meta: { title: '用户与分组', permission: 'users.manage', scope: 'panel' } },
+      { path: 'dashboard', component: loaders.dashboard, meta: { title: '运行状态', permission: 'dashboard.view', scope: 'active' } },
+      { path: 'console', component: loaders.console, meta: { title: '控制台', permission: 'console.execute', scope: 'active' } },
+      { path: 'players', component: loaders.players, meta: { title: '玩家管理', permission: 'players.view', scope: 'active' } },
+      { path: 'world', component: loaders.world, meta: { title: '世界设置', permission: 'world.view', scope: 'working' } },
+      { path: 'mods', component: loaders.mods, meta: { title: 'Mod 管理', permission: 'mods.view', scope: 'working' } },
+      { path: 'saves', component: loaders.saves, meta: { title: '存档管理', permission: 'saves.view', scope: 'saves' } },
+      { path: 'migration', component: loaders.migration, meta: { title: '配置迁移', permission: 'saves.view', scope: 'saves' } },
+      { path: 'settings', component: loaders.settings, meta: { title: '服务器设置', permission: 'settings.view', scope: 'working' } },
+      { path: 'users', component: loaders.users, meta: { title: '用户与分组', permission: 'users.manage', scope: 'panel' } },
     ],
   },
   { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
 ]
 
 const router = createRouter({ history: createWebHistory(), routes })
+
+export function prefetchRoute(path) {
+  for (const record of router.resolve(path).matched) {
+    const component = record.components?.default
+    if (typeof component === 'function') Promise.resolve(component()).catch(() => {})
+  }
+}
 
 function homeFor(auth) {
   const child = routes[1].children.find(route => route.path &&
