@@ -8,11 +8,14 @@
       <div class="page-actions page-actions--config">
         <SaveScopeSelect />
         <el-button size="small" @click="exportMods">导出配置</el-button>
-        <el-button v-if="auth.can('mods.edit')" size="small" @click="importDialog = true">导入配置</el-button>
+        <el-button v-if="auth.can('mods.edit')" size="small" :disabled="loading || !!modsError" @click="importDialog = true">导入配置</el-button>
       </div>
     </div>
 
-    <div class="mods-toolbar">
+    <el-alert v-if="modsError" :title="modsError" type="error" :closable="false">
+      <el-button @click="loadMods">重新加载</el-button>
+    </el-alert>
+    <div v-if="!modsError && !loading" class="mods-toolbar">
       <el-radio-group v-if="separate" v-model="shard" @change="applyModList">
         <el-radio-button value="Master">森林模组</el-radio-button>
         <el-radio-button value="Caves">洞穴模组</el-radio-button>
@@ -50,7 +53,7 @@
     <el-alert v-if="workshopError" type="warning" :closable="false" class="mods-alert"
               :title="`创意工坊信息暂不可用：${workshopError}`" description="本地模组列表与配置功能不受影响。" />
 
-    <div class="mod-browser" v-loading="loading">
+    <div v-if="!modsError" class="mod-browser" v-loading="loading || modifying">
       <aside class="mod-list-panel">
         <div class="mod-list-heading"><span>已安装的模组</span><small>{{ modList.length }} 个</small></div>
         <div v-if="!modList.length" class="mod-empty">尚未添加任何模组</div>
@@ -79,8 +82,21 @@
             <el-tag v-else-if="selectedWorkshop?.stale" type="warning">离线缓存</el-tag>
           </div>
         </div>
+        <div class="mod-detail-actions">
+          <div v-if="auth.can('mods.edit')" class="mod-switch">
+            <span>{{ separate ? '在当前分片启用' : '启用' }}</span><el-switch :model-value="selectedMod.enabled" @change="v => toggleEnabled(selectedMod, v)" />
+          </div>
+          <div class="mod-buttons">
+            <el-button v-if="!selectedMod.local && auth.can('mods.edit')" :loading="workshopLoading" @click="loadWorkshopDetails(true)">刷新工坊信息</el-button>
+            <el-button v-if="selectedWorkshop?.workshop_url" @click="openWorkshop(selectedWorkshop.workshop_url)">创意工坊页面</el-button>
+            <el-button v-if="!selectedMod.local" type="primary" @click="openConfig(selectedMod)">{{ auth.can('mods.edit') ? '配置模组' : '查看配置' }}</el-button>
+            <el-button v-if="auth.can('mods.edit')" type="danger" @click="removeMod(selectedMod)">移除模组</el-button>
+          </div>
+        </div>
         <div class="mod-description">
+          <details :key="selectedMod.mod_key"><summary>模组简介</summary>
           <p :class="{ 'workshop-description': selectedWorkshop?.description }">{{ selectedWorkshop?.description || `这个模组将作用于${separate ? (shard === 'Master' ? '森林世界' : '洞穴世界') : '森林与洞穴两个世界'}。启用后，服务器会在下次启动时准备所需文件。` }}</p>
+          </details>
           <div class="kv"><span>创意工坊 ID</span><b class="mono">{{ selectedMod.workshop_id || '—' }}</b></div>
           <div class="kv"><span>本地版本</span><b>{{ selectedMod.version || '尚未记录' }}</b></div>
           <template v-if="selectedWorkshop">
@@ -91,17 +107,6 @@
           </template>
           <div v-if="selectedDisplayTags.length" class="workshop-tags">
             <el-tag v-for="tag in selectedDisplayTags" :key="tag" size="small" effect="plain">{{ tagLabel(tag) }}</el-tag>
-          </div>
-        </div>
-        <div class="mod-detail-actions">
-          <div v-if="auth.can('mods.edit')" class="mod-switch">
-            <span>{{ separate ? '在当前分片启用' : '启用' }}</span><el-switch :model-value="selectedMod.enabled" @change="v => toggleEnabled(selectedMod, v)" />
-          </div>
-          <div class="mod-buttons">
-            <el-button v-if="!selectedMod.local && auth.can('mods.edit')" :loading="workshopLoading" @click="loadWorkshopDetails(true)">刷新工坊信息</el-button>
-            <el-button v-if="selectedWorkshop?.workshop_url" @click="openWorkshop(selectedWorkshop.workshop_url)">创意工坊页面</el-button>
-            <el-button v-if="!selectedMod.local" type="primary" @click="openConfig(selectedMod)">{{ auth.can('mods.edit') ? '配置模组' : '查看配置' }}</el-button>
-            <el-button v-if="auth.can('mods.edit')" type="danger" @click="removeMod(selectedMod)">移除模组</el-button>
           </div>
         </div>
       </section>
@@ -164,7 +169,7 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="configDrawer" size="560px" :title="drawerTitle">
+    <el-drawer :before-close="closeConfig" v-model="configDrawer" size="560px" :title="drawerTitle">
       <div v-if="configLoading || downloading" class="dl-state">
         <el-icon class="is-loading" :size="28"><Loading /></el-icon>
         <p>{{ downloading ? '正在从创意工坊下载 Mod 信息…' : '读取配置中…' }}</p>
@@ -180,7 +185,10 @@
           <el-button size="small" text @click="resetAllDefaults">全部恢复默认</el-button>
         </div>
         <el-empty v-if="!configOptions.length" description="该 Mod 没有可配置项" />
-        <div v-for="opt in configOptions" :key="opt.name" class="cfg-item">
+        <el-input v-if="configOptions.length" v-model="optionSearch" placeholder="搜索配置名称或说明" clearable />
+        <el-checkbox v-if="configOptions.length && auth.can('mods.edit')" v-model="onlyChanged">仅看未保存</el-checkbox>
+        <p v-if="configOptions.length && !visibleOptions.length">没有符合条件的配置</p>
+        <div v-for="opt in visibleOptions" :key="opt.name" class="cfg-item">
           <div class="cfg-main">
             <div class="cfg-label">
               {{ opt.label || opt.name }}
@@ -198,9 +206,14 @@
             <el-button v-if="auth.can('mods.edit') && !isDefaultValue(opt)" size="small" text @click="configValues[opt.name] = opt.default">还原</el-button>
           </div>
         </div>
-        <el-button v-if="auth.can('mods.edit') && configOptions.length" type="primary" class="save-config"
-                   :loading="savingConfig" @click="saveConfig">保存配置</el-button>
       </div>
+      <template #footer>
+        <div v-if="auth.can('mods.edit') && configOptions.length" class="config-footer">
+          <span>{{ changedKeys.length }} 项未保存</span>
+          <el-button :disabled="savingConfig" @click="closeConfig(() => configDrawer = false)">关闭</el-button>
+          <el-button type="primary" :disabled="!changedKeys.length" :loading="savingConfig" @click="saveConfig">保存配置</el-button>
+        </div>
+      </template>
     </el-drawer>
   </div>
 </template>
@@ -214,6 +227,8 @@ import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
 import CycleSelect from '../components/CycleSelect.vue'
 import SaveScopeSelect from '../components/SaveScopeSelect.vue'
+
+import { useDraftGuard } from '../draft'
 
 const auth = useAuthStore()
 const saveStore = useSaveStore()
@@ -251,6 +266,25 @@ const previewLoading = ref(false)
 const previewMod = ref(null)
 const previewError = ref('')
 let pollTimer = null
+let loadVersion = 0
+const modsError = ref('')
+const optionSearch = ref('')
+const onlyChanged = ref(false)
+const initialConfig = ref({})
+const changedKeys = computed(() => configOptions.value.filter(opt =>
+  JSON.stringify(configValues.value[opt.name]) !== JSON.stringify(initialConfig.value[opt.name])
+).map(opt => opt.name))
+const visibleOptions = computed(() => {
+  const query = optionSearch.value.trim().toLowerCase()
+  return configOptions.value.filter(opt => (!onlyChanged.value || changedKeys.value.includes(opt.name)) &&
+    [opt.label, opt.name, opt.hover].some(t => String(t || '').toLowerCase().includes(query)))
+})
+const allowClose = useDraftGuard(() => configDrawer.value && changedKeys.value.length > 0,
+  () => savingConfig.value || syncing.value || adding.value || importing.value || modifying.value)
+const modifying = ref(false)
+async function closeConfig(done) {
+  if (await allowClose()) done()
+}
 
 const selectedWorkshop = computed(() => workshopFor(selectedMod.value))
 const selectedDisplayTags = computed(() => (selectedWorkshop.value?.tags || [])
@@ -329,12 +363,22 @@ function continueSeparate() {
 }
 
 function ensureShared() {
+  if (loading.value || modsError.value || modifying.value) return false
   if (separate.value || !configsDiffer.value) return true
   ElMessage.warning('两个分片配置不同。请整份覆盖，或点击“继续分别设置”后再保存')
   return false
 }
 
 async function runForTargets(callback, explicitTargets = null) {
+  modifying.value = true
+  try {
+    return await applyToTargets(callback, explicitTargets)
+  } finally {
+    modifying.value = false
+  }
+}
+
+async function applyToTargets(callback, explicitTargets) {
   const targets = explicitTargets || (separate.value ? [shard.value] : ['Master', 'Caves'])
   const results = []
   const completed = []
@@ -445,18 +489,25 @@ async function loadWorkshopDetails(refresh = false) {
 
 async function loadMods() {
   if (!cluster.value) return
+  const id = ++loadVersion
+  modsError.value = ''
   loading.value = true
   try {
     const query = target => `/mods?shard=${target}&cluster=${encodeURIComponent(cluster.value)}`
     const [master, caves] = await Promise.all([api(query('Master')), api(query('Caves'))])
+    if (id !== loadVersion) return
     masterMods.value = master.mods
     cavesMods.value = caves.mods
     applyModList()
     loadWorkshopDetails()
   } catch (e) {
-    ElMessage.error(e.message)
+    if (id !== loadVersion) return
+    masterMods.value = []
+    cavesMods.value = []
+    applyModList()
+    modsError.value = '读取模组失败，' + e.message
   } finally {
-    loading.value = false
+    if (id === loadVersion) loading.value = false
   }
 }
 
@@ -562,10 +613,12 @@ function applyMeta(meta) {
       ? activeMod.value.config[option.name] : option.default
   }
   configValues.value = values
+  initialConfig.value = { ...values }
 }
 
 async function fetchMeta(workshopId) {
   const meta = await api(`/mods/meta?workshop_id=${workshopId}`)
+  if (!configDrawer.value || workshopId !== activeMod.value?.workshop_id) return true
   if (meta._downloaded) {
     downloading.value = false
     applyMeta(meta)
@@ -582,6 +635,8 @@ async function fetchMeta(workshopId) {
 }
 
 async function openConfig(row) {
+  optionSearch.value = ''
+  onlyChanged.value = false
   activeMod.value = row
   activeMeta.value = null
   configDrawer.value = true
@@ -642,8 +697,11 @@ onMounted(async () => {
   await loadMods()
 })
 watch(() => saveStore.working, () => {
+  masterMods.value = []
+  cavesMods.value = []
+  applyModList()
   if (saveStore.loaded) loadMods()
-})
+}, { flush: 'sync' })
 watch(configDrawer, open => {
   if (!open) clearInterval(pollTimer)
 })
@@ -721,7 +779,9 @@ onBeforeUnmount(() => clearInterval(pollTimer))
 .setting-help { color: var(--muted); }
 .cfg-hover { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .cfg-control { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.save-config { margin-top: 20px; }
+.mod-description summary { cursor:pointer; color:var(--gold-bright); padding-bottom:8px; }
+.config-footer { display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:flex-end; }
+.config-footer span { margin-right:auto; font-size:13px; }
 @media (max-width: 850px) {
   .mod-browser { grid-template-columns: 1fr; }
   .mod-list-panel { max-height: 330px; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--line-soft); }

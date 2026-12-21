@@ -56,7 +56,7 @@
   --el-radio-button-checked-text-color: #2b2114;
   --el-select-input-focus-border-color: #e0bd71;
   --el-input-focus-border-color: #e0bd71;
-  --el-font-family: 'LXGW WenKai', 'STKaiti', serif;
+  --el-font-family: 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
   --el-font-size-base: 15px;
   --el-font-size-small: 13px;
   --el-font-size-extra-small: 12px;
@@ -67,7 +67,7 @@ html, body, #app { height: 100%; margin: 0; }
 body {
   background: var(--night);
   color: var(--text);
-  font-family: 'LXGW WenKai', 'STKaiti', 'KaiTi', serif;
+  font-family: 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.55;
   text-rendering: optimizeLegibility;
@@ -108,6 +108,9 @@ button:focus-visible, a:focus-visible {
 .brand { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 .brand img { width: 48px; height: 48px; object-fit: contain; }
 .brand-copy { display: flex; flex-direction: column; gap: 2px; }
+.brand-copy strong, .game-tab, .page-title, .login-title, .section-heading h2 {
+  font-family: 'LXGW WenKai', 'STKaiti', 'KaiTi', serif;
+}
 .brand-copy strong { color: var(--cream); font-size: 21px; letter-spacing: 4px; font-weight: 600; }
 .brand-copy small { color: var(--muted); font: 10px 'Belisa Plumilla', serif; letter-spacing: 1.4px; }
 .topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 22px; }

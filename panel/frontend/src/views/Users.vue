@@ -69,7 +69,7 @@
 
     <el-dialog v-model="createDialog" title="新建用户" width="430px">
       <el-form label-position="top">
-        <el-form-item label="用户名"><el-input v-model="createForm.username" placeholder="字母、数字、下划线" /></el-form-item>
+        <el-form-item label="用户名" :error="usernameError"><el-input v-model="createForm.username" maxlength="32" placeholder="2–32 位英文字母、数字、下划线或连字符" /></el-form-item>
         <el-form-item label="初始密码"><el-input v-model="createForm.password" type="password" placeholder="至少 8 位，首次登录需修改" show-password /></el-form-item>
         <el-form-item label="分组">
           <el-select v-model="createForm.group_id" style="width: 100%"><el-option v-for="group in nonOwnerGroups" :key="group.id" :label="group.name" :value="group.id" /></el-select>
@@ -93,6 +93,7 @@
       </el-form>
       <el-alert v-if="groupForm.is_system" type="info" :closable="false" title="服务器固定拥有全部权限，只能修改分组名称。" />
       <div v-else class="permission-editor">
+        <el-alert v-if="missing.length" type="warning" :closable="false" :title="'所选操作还需要勾选 ' + missing.join('、')" />
         <div v-for="category in permissionGroups" :key="category.name" class="permission-category">
           <h3>{{ category.name }}</h3>
           <el-checkbox-group v-model="groupForm.permissions">
@@ -189,7 +190,11 @@ function openCreateUser() {
   createDialog.value = true
 }
 
+const usernameError = computed(() => createForm.username && !/^[a-zA-Z0-9_-]{2,32}$/.test(createForm.username)
+  ? '请输入 2–32 位英文字母、数字、下划线或连字符' : '')
+
 async function createUser() {
+  if (usernameError.value) return
   if (!createForm.username || createForm.password.length < 8 || !createForm.group_id) return ElMessage.warning('请填写用户名、至少 8 位密码并选择分组')
   acting.value = true
   try {
@@ -224,6 +229,25 @@ async function saveEdit() {
   }
 }
 
+const required = {
+  'server.control': ['dashboard.view'],
+  'server.update': ['settings.view'],
+  'players.manage': ['players.view'],
+  'world.edit': ['world.view'],
+  'mods.edit': ['mods.view'],
+  'settings.edit': ['settings.view'],
+  'saves.download_full': ['saves.view', 'saves.download'],
+  'saves.download': ['saves.view'],
+  'saves.backup': ['saves.view'],
+  'saves.activate': ['saves.view'],
+  'saves.manage': ['saves.view'],
+}
+const missing = computed(() => {
+  const selected = groupForm.permissions
+  const keys = new Set(selected.flatMap(key => required[key] || []))
+  return permissionCatalog.value.filter(p => keys.has(p.key) && !selected.includes(p.key)).map(p => p.label)
+})
+
 function openGroupEditor(row = null) {
   groupForm.id = row?.id || null
   groupForm.name = row?.name || ''
@@ -233,6 +257,7 @@ function openGroupEditor(row = null) {
 }
 
 async function saveGroup() {
+  if (!groupForm.is_system && missing.value.length) return ElMessage.warning('请先勾选 ' + missing.value.join('、'))
   if (!groupForm.name.trim()) return ElMessage.warning('请输入分组名称')
   if (!groupForm.is_system && !groupForm.permissions.length) return ElMessage.warning('每个分组至少需要一项权限')
   acting.value = true
