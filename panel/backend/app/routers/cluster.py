@@ -7,6 +7,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from .. import edits
 from .. import config, deps
 from ..dst import clusterini, paths
 
@@ -45,6 +46,7 @@ class CreateBody(BaseModel):
 
 
 @router.post("/create")
+@edits.serialized
 def create(body: CreateBody, user=Depends(deps.require_permission("saves.manage"))):
     directory = (body.dir or f"Cluster_{int(time.time())}").strip()
     display_name = body.name.strip()
@@ -54,6 +56,8 @@ def create(body: CreateBody, user=Depends(deps.require_permission("saves.manage"
         raise HTTPException(status_code=400, detail="目录名只能包含字母、数字、下划线和连字符")
     if os.path.exists(os.path.join(config.KLEI_DIR, directory)):
         raise HTTPException(status_code=400, detail="该存档目录已存在")
+    from ..dst import saves
+    saves.archive_backups(directory)
     paths.ensure_cluster_skeleton(directory, display_name)
     return {"ok": True, "dir": directory, "name": display_name}
 
@@ -63,6 +67,7 @@ class ActivateBody(BaseModel):
 
 
 @router.post("/activate")
+@edits.serialized
 def activate(body: ActivateBody, user=Depends(deps.require_permission("saves.activate"))):
     """把某个本地存档设为运行存档（下次开服生效），要求服务器已停止。"""
     from ..dst import mods, process
@@ -72,6 +77,8 @@ def activate(body: ActivateBody, user=Depends(deps.require_permission("saves.act
         raise HTTPException(status_code=404, detail=str(e))
     if not os.path.exists(os.path.join(target, "cluster.ini")):
         raise HTTPException(status_code=400, detail="该目录不是有效存档（缺少 cluster.ini）")
+    if process.restart_running():
+        raise HTTPException(409, "分片启动中，请稍后再切换存档")
     running = [s for s in config.SHARDS if process.is_running(s)]
     if running:
         raise HTTPException(status_code=400,
@@ -84,6 +91,7 @@ def activate(body: ActivateBody, user=Depends(deps.require_permission("saves.act
 
 
 @router.get("/ini")
+@edits.serialized
 def get_ini(cluster: str = Query(None), user=Depends(deps.require_permission("settings.view"))):
     cdir = _resolve_cluster(cluster)
     if not os.path.exists(os.path.join(cdir, "cluster.ini")):
@@ -101,7 +109,7 @@ def get_ini(cluster: str = Query(None), user=Depends(deps.require_permission("se
             value = "********" if value else ""
         fields.append({"section": section, "key": key, "label": label,
                        "type": ftype, "value": value})
-    return {"fields": fields, "has_token": paths.has_token(cdir),
+    return {"revision": edits.revision(cdir, ini), "fields": fields, "has_token": paths.has_token(cdir),
             "server_port": config.SHARD_PORTS["Master"],
             "has_password": bool(password),
             "connection_password": password if is_admin else ""}
@@ -109,13 +117,16 @@ def get_ini(cluster: str = Query(None), user=Depends(deps.require_permission("se
 
 class IniBody(BaseModel):
     values: dict
-    cluster: str | None = None
+    cluster: str = Field(min_length=1)
+    revision: str
 
 
 @router.put("/ini")
+@edits.serialized
 def put_ini(body: IniBody, user=Depends(deps.require_permission("settings.edit"))):
     path = os.path.join(_resolve_cluster(body.cluster), "cluster.ini")
     ini = clusterini.read_ini(path)
+    edits.check(body.revision, edits.revision(os.path.dirname(path), ini))
     allowed = {(s, k): t for s, k, _, t in EDITABLE_FIELDS}
     for flat_key, value in body.values.items():
         section, _, key = flat_key.partition(".")
@@ -135,7 +146,8 @@ def put_ini(body: IniBody, user=Depends(deps.require_permission("settings.edit")
         ini.setdefault(section, {})[key] = value
     paths.backup_config_file(path)
     clusterini.write_ini(path, ini)
-    return {"ok": True, "message": "已保存，重启服务器后生效"}
+    return {"ok": True, "revision": edits.revision(os.path.dirname(path), clusterini.read_ini(path)),
+            "message": "已保存，下次启动时生效"}
 
 
 class TokenBody(BaseModel):
@@ -144,6 +156,7 @@ class TokenBody(BaseModel):
 
 
 @router.put("/token")
+@edits.serialized
 def put_token(body: TokenBody, user=Depends(deps.require_permission("settings.edit"))):
     if not body.token.strip().startswith("pds-g^"):
         raise HTTPException(status_code=400,
@@ -167,6 +180,7 @@ class PanelConfigBody(BaseModel):
 
 
 @router.put("/panel")
+@edits.serialized
 def put_panel_config(body: PanelConfigBody, user=Depends(deps.require_permission("settings.edit"))):
     cfg = config.load_config()
     if body.auto_start_shards is not None:
@@ -188,6 +202,10 @@ def put_panel_config(body: PanelConfigBody, user=Depends(deps.require_permission
                 raise HTTPException(status_code=400, detail="原开服存档目录不存在")
             if os.path.exists(new_dir):
                 raise HTTPException(status_code=400, detail="目标存档目录已存在")
+            from ..dst import saves
+            if process.restart_running():
+                raise HTTPException(409, "分片启动中，请稍后再重命名")
+            saves.archive_backups(new_name)
             try:
                 shutil.move(old_dir, new_dir)
             except OSError as e:

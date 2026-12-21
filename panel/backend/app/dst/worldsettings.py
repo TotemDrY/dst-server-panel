@@ -109,12 +109,8 @@ def update_settings(shard: str, settings: dict, cluster: str = None):
     paths.backup_config_file(path)
 
     known = catalog_keys(shard)
-    new_overrides = {}
-    # 1. 保留原有 overrides 中不属于 settings 目录的键（生成设置等）
-    for k, v in data.get("overrides", {}).items():
-        if k not in known:
-            new_overrides[k] = v
-    # 2. 写入 UI 提交的 settings（仅接受 catalog 内键与标量值）
+    # Patch only submitted rules, preserving other settings and mod overrides.
+    new_overrides = dict(data.get("overrides", {}))
     for k, v in settings.items():
         if k in known and isinstance(v, (str, int, float, bool)):
             new_overrides[k] = v

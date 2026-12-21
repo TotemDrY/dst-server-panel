@@ -6,6 +6,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from .. import edits
 from .. import config, deps
 from ..dst import paths, worldsettings
 
@@ -39,12 +40,15 @@ def catalog(shard: str = Query("Master"), user=Depends(deps.require_permission("
 
 
 @router.get("")
+@edits.serialized
 def get_settings(shard: str = Query("Master"), cluster: str = Query(None),
                  user=Depends(deps.require_permission("world.view"))):
     _check_shard(shard)
     _check_cluster(cluster)
     try:
-        return worldsettings.get_effective_settings(shard, cluster)
+        data = worldsettings.get_effective_settings(shard, cluster)
+        data["revision"] = edits.revision(paths.resolve_cluster_dir(cluster), shard, data)
+        return data
     except ValueError as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -52,17 +56,21 @@ def get_settings(shard: str = Query("Master"), cluster: str = Query(None),
 class UpdateBody(BaseModel):
     shard: str
     settings: dict
-    cluster: str | None = None
+    cluster: str
+    revision: str
 
 
 @router.put("")
+@edits.serialized
 def update_settings(body: UpdateBody, user=Depends(deps.require_permission("world.edit"))):
     _check_shard(body.shard)
     _check_cluster(body.cluster)
     try:
+        edits.check(body.revision, get_settings(body.shard, body.cluster, user)["revision"])
         worldsettings.update_settings(body.shard, body.settings, body.cluster)
+        revision = get_settings(body.shard, body.cluster, user)["revision"]
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if body.cluster and body.cluster != config.get("cluster_name"):
-        return {"ok": True, "message": "设置已保存，该存档下次开服时生效"}
-    return {"ok": True, "message": "设置已保存，重启服务器后生效"}
+        return {"ok": True, "revision": revision, "message": "设置已保存，该存档下次开服时生效"}
+    return {"ok": True, "revision": revision, "message": "设置已保存，重启服务器后生效"}

@@ -19,6 +19,8 @@ def _require_stopped(cluster: str = None):
     """只有操作运行中的存档时才要求停服（编辑其他存档的文件不影响运行）。"""
     if paths.resolve_cluster_dir(cluster) != paths.cluster_dir():
         return
+    if process.restart_running():
+        raise SaveError("分片正在启动或重启，请等待完成")
     running = [s for s in config.SHARDS if process.is_running(s)]
     if running:
         raise SaveError(f"服务器正在运行（{', '.join(running)}），请先停止服务器再操作存档")
@@ -60,6 +62,8 @@ def create_backup(label: str = "manual", cluster: str = None) -> str:
     base_name = f"{directory}_{time.strftime('%Y%m%d_%H%M%S')}_{label}"
     for index in range(1000):
         name = base_name + (f"_{index}" if index else "") + ".zip"
+        if os.path.exists(_archive_path(name)):
+            continue
         dest = os.path.join(config.BACKUP_DIR, name)
         try:
             fd = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -68,6 +72,9 @@ def create_backup(label: str = "manual", cluster: str = None) -> str:
         os.close(fd)
         try:
             _make_zip(dest, cluster)
+            # Persist the owner even when names/labels themselves contain timestamps.
+            with zipfile.ZipFile(dest, "a") as zf:
+                zf.comment = ("dst-panel:" + directory).encode()
         except Exception:
             os.unlink(dest)
             raise
@@ -75,25 +82,36 @@ def create_backup(label: str = "manual", cluster: str = None) -> str:
     raise SaveError("无法生成唯一的备份文件名，请更换备份名称")
 
 
+def _archive_path(name):
+    return os.path.join(config.BACKUP_DIR, "retained", name)
+
+
 def backup_cluster(name: str) -> str | None:
-    full = backup_path(name)
-    match = re.fullmatch(r"(.+)_\d{8}_\d{6}_.+\.zip", name)
-    if match:
-        return match.group(1)
-    for cluster in paths.list_local_clusters():
-        if name.startswith(cluster["dir"] + "_"):
-            return cluster["dir"]
-    try:
-        with zipfile.ZipFile(full) as zf:
-            candidates = [n for n in zf.namelist() if n == "cluster.ini" or n.endswith("/cluster.ini")]
-            if not candidates:
-                return None
-            ini = clusterini.loads(zf.read(candidates[0]).decode("utf-8", errors="replace"))
-    except (OSError, zipfile.BadZipFile, KeyError):
-        return None
-    display_name = ini.get("NETWORK", {}).get("cluster_name", "")
-    matches = [c["dir"] for c in paths.list_local_clusters() if c["name"] == display_name]
-    return matches[0] if len(matches) == 1 else None
+    # Never infer ownership from a display name or a shared prefix.
+    if len(re.findall(r"(?=_[0-9]{8}_[0-9]{6}_)", name)) > 1:
+        try:
+            with zipfile.ZipFile(backup_path(name)) as zf:
+                owner = re.fullmatch(rb"dst-panel:([A-Za-z0-9_-]{2,64})", zf.comment)
+                return owner.group(1).decode() if owner else None
+        except (OSError, zipfile.BadZipFile):
+            return None
+    match = re.fullmatch(r"([A-Za-z0-9_-]{2,64}?)_[0-9]{8}_[0-9]{6}_.+[.]zip", name)
+    return match.group(1) if match else None
+
+
+def archive_backups(cluster):
+    """Keep retired ZIPs downloadable but outside the next world's restore/delete set."""
+    owned = list_backups(cluster)
+    for row in owned:
+        if row["cluster"] != cluster:
+            continue
+        name = row["name"]
+        dest = _archive_path(name)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if os.path.exists(dest):
+            raise SaveError("已保留同名备份，请先核对备份列表")
+        os.rename(backup_path(name), dest)
+    return [row for row in owned if row["cluster"] == cluster]
 
 
 def backup_display_name(name: str) -> str:
@@ -110,24 +128,30 @@ def backup_display_name(name: str) -> str:
 
 def list_backups(cluster: str = None) -> list:
     out = []
-    if not os.path.isdir(config.BACKUP_DIR):
-        return out
-    for fn in sorted(os.listdir(config.BACKUP_DIR), reverse=True):
-        if not fn.endswith(".zip"):
+    for archived in (False, True):
+        if archived and cluster:
             continue
-        related = backup_cluster(fn)
-        if cluster and related is not None and related != cluster:
+        directory = _archive_path("") if archived else config.BACKUP_DIR
+        if not os.path.isdir(directory):
             continue
-        full = os.path.join(config.BACKUP_DIR, fn)
-        st = os.stat(full)
-        out.append({"name": fn, "size": st.st_size, "mtime": st.st_mtime, "cluster": related})
-    return out
+        for fn in os.listdir(directory):
+            if not fn.endswith(".zip"):
+                continue
+            related = backup_cluster(fn)
+            if cluster and related is not None and related != cluster:
+                continue
+            st = os.stat(os.path.join(directory, fn))
+            out.append({"name": fn, "size": st.st_size, "mtime": st.st_mtime,
+                        "cluster": related, "archived": archived})
+    return sorted(out, key=lambda row: row["mtime"], reverse=True)
 
 
 def backup_path(name: str) -> str:
     if os.path.basename(name) != name or not name.endswith(".zip"):
         raise SaveError("非法的备份文件名")
     full = os.path.join(config.BACKUP_DIR, name)
+    if not os.path.exists(full):
+        full = _archive_path(name)
     if not os.path.exists(full):
         raise SaveError("备份不存在")
     return full
@@ -146,7 +170,7 @@ def delete_cluster(cluster: str, delete_backups: bool = False) -> dict:
     remaining = [row for row in paths.list_local_clusters() if row["dir"] != cluster]
     if active and not remaining:
         raise SaveError("这是唯一的开服存档，请先新建另一个存档再删除")
-    owned_backups = [row for row in list_backups() if row["cluster"] == cluster]
+    owned_backups = archive_backups(cluster)
     try:
         shutil.rmtree(cdir)
     except OSError as e:
@@ -285,7 +309,9 @@ def import_zip(zip_path: str, keep_token: bool = True, cluster: str = None):
 def restore_backup(name: str, cluster: str = None):
     related = backup_cluster(name)
     target = cluster or config.get("cluster_name")
-    if related and related != target:
+    if not related or os.path.exists(_archive_path(os.path.basename(name))):
+        raise SaveError("历史备份只能下载后导入新存档")
+    if related != target:
         raise SaveError(f"该备份属于 {related}，不能恢复到 {target}")
     _require_stopped(cluster)
     path = backup_path(name)

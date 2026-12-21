@@ -5,6 +5,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from .. import edits
 from .. import config, db, deps
 from ..dst import process
 
@@ -71,6 +72,12 @@ PRESETS = [
                      {"value": 5, "label": "5 天（回退 5 个快照）"},
                  ]}]},
 ]
+
+
+@router.get("/status")
+def console_status(user=Depends(deps.require_permission("console.execute"))):
+    return {"cluster": config.get("cluster_name"),
+            "running": {s: process.is_running(s) for s in config.SHARDS}}
 
 
 @router.get("/presets")
@@ -148,11 +155,14 @@ def delete_shortcut(shortcut_id: int, user=Depends(deps.require_permission("cons
 
 class ExecBody(BaseModel):
     shard: str
+    cluster: str
     command: str = Field(min_length=1, max_length=2000)
 
 
 @router.post("/exec")
+@edits.serialized
 def exec_command(body: ExecBody, user=Depends(deps.require_permission("console.execute"))):
+    edits.require_active(body.cluster)
     if body.shard not in config.SHARDS:
         raise HTTPException(status_code=400, detail="未知分片")
     if not process.is_running(body.shard):
@@ -166,6 +176,7 @@ def exec_command(body: ExecBody, user=Depends(deps.require_permission("console.e
 
 class PresetRunBody(BaseModel):
     shard: str
+    cluster: str
     preset_id: str
     params: dict = Field(default_factory=dict)
 
@@ -208,10 +219,12 @@ def _render_command(preset: dict, params: dict) -> str:
 
 
 @router.post("/preset")
+@edits.serialized
 def run_preset(body: PresetRunBody, user=Depends(deps.require_permission("console.execute"))):
     preset = next((p for p in PRESETS if p["id"] == body.preset_id), None)
     if not preset:
         raise HTTPException(status_code=404, detail="预设不存在")
+    edits.require_active(body.cluster)
     if body.shard not in config.SHARDS:
         raise HTTPException(status_code=400, detail="未知分片")
     command = _render_command(preset, body.params)

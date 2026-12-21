@@ -1,10 +1,13 @@
 """Mod 管理 API（按存档组织，cluster 参数指定 Klei 目录下的本地存档）。"""
 import os
 
+from starlette.concurrency import run_in_threadpool
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from .. import edits
 from .. import config, deps
 from ..dst import mods, paths, workshop
 
@@ -44,7 +47,7 @@ async def import_mods(shard: str = Form(...), cluster: str = Form(None),
         raise HTTPException(status_code=400, detail="请选择要上传的 modoverrides.lua 文件")
     content = await file.read()
     try:
-        summary = mods.import_modoverrides(shard, content, cluster)
+        summary = await run_in_threadpool(edits.serialized(mods.import_modoverrides), shard, content, cluster)
     except mods.ModError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, **summary}
@@ -70,6 +73,7 @@ class AddBody(BaseModel):
 
 
 @router.post("/add")
+@edits.serialized
 def add(body: AddBody, user=Depends(deps.require_permission("mods.edit"))):
     _check_shard(body.shard)
     _check_cluster(body.cluster)
@@ -87,6 +91,7 @@ class RemoveBody(BaseModel):
 
 
 @router.post("/remove")
+@edits.serialized
 def remove(body: RemoveBody, user=Depends(deps.require_permission("mods.edit"))):
     _check_shard(body.shard)
     _check_cluster(body.cluster)
@@ -105,6 +110,7 @@ class EnabledBody(BaseModel):
 
 
 @router.post("/enabled")
+@edits.serialized
 def set_enabled(body: EnabledBody, user=Depends(deps.require_permission("mods.edit"))):
     _check_shard(body.shard)
     _check_cluster(body.cluster)
@@ -122,6 +128,7 @@ class SyncBody(BaseModel):
 
 
 @router.post("/sync")
+@edits.serialized
 def sync(body: SyncBody, user=Depends(deps.require_permission("mods.edit"))):
     _check_shard(body.source)
     _check_shard(body.target)
@@ -163,6 +170,7 @@ class ConfigBody(BaseModel):
 
 
 @router.put("/config")
+@edits.serialized
 def update_config(body: ConfigBody, user=Depends(deps.require_permission("mods.edit"))):
     _check_shard(body.shard)
     _check_cluster(body.cluster)

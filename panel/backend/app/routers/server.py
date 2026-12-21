@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from .. import edits
 from .. import config, db, deps
 from ..dst import metrics, paths, players, process, updater
 
@@ -79,6 +80,7 @@ def status(user=Depends(deps.require_permission("dashboard.view"))):
 
 
 class ShardActionBody(BaseModel):
+    cluster: str
     shard: str = "all"          # Master / Caves / all
     save: bool = True
 
@@ -92,17 +94,21 @@ def _target_shards(shard: str) -> list:
 
 
 @router.post("/start", status_code=202)
+@edits.serialized
 def start(body: ShardActionBody, user=Depends(deps.require_permission("server.control"))):
     if process.restart_running():
         raise HTTPException(status_code=409, detail="服务器正在启动或重启，请等待完成")
+    edits.require_active(body.cluster)
     targets = _target_shards(body.shard)
     return process.start_startup(targets)
 
 
 @router.post("/stop")
+@edits.serialized
 def stop(body: ShardActionBody, user=Depends(deps.require_permission("server.control"))):
     if process.restart_running():
         raise HTTPException(status_code=409, detail="服务器正在启动或重启，请等待完成后再停止")
+    edits.require_active(body.cluster)
     targets = _target_shards(body.shard)
     for s in targets:
         process.stop(s, save=body.save)
@@ -120,7 +126,9 @@ def restart_status(user=Depends(deps.require_permission("dashboard.view"))):
 
 
 @router.post("/restart", status_code=202)
+@edits.serialized
 def restart(body: ShardActionBody, user=Depends(deps.require_permission("server.control"))):
+    edits.require_active(body.cluster)
     targets = _target_shards(body.shard)
     return process.start_restart(targets, save=body.save)
 

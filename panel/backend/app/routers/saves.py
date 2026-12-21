@@ -6,7 +6,9 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
+from .. import edits
 from .. import deps
 from ..dst import paths, saves
 
@@ -14,13 +16,14 @@ router = APIRouter(prefix="/saves", tags=["saves"])
 
 
 @router.get("/backups")
+@edits.serialized
 def list_backups(cluster: str = Query(None), deleted: bool = Query(False),
                  user=Depends(deps.require_permission("saves.view"))):
     if deleted:
         existing = {row["dir"] for row in paths.list_local_clusters()}
         rows = []
         for row in saves.list_backups():
-            if not row["cluster"] or row["cluster"] in existing:
+            if not row["cluster"] or (not row["archived"] and row["cluster"] in existing):
                 continue
             row["cluster_name"] = saves.backup_display_name(row["name"]) or row["cluster"]
             rows.append(row)
@@ -46,6 +49,7 @@ def download(cluster: str = Query(None), user=Depends(deps.require_permission("s
 
 
 @router.post("/backup-now")
+@edits.serialized
 def backup_now(cluster: str = Query(None), label: str = Query("manual"),
                user=Depends(deps.require_permission("saves.backup"))):
     try:
@@ -71,7 +75,7 @@ async def upload(file: UploadFile, keep_token: bool = Form(True),
                 if size > 2 * 1024 ** 3:
                     raise HTTPException(status_code=413, detail="存档 zip 不能超过 2 GB")
                 f.write(chunk)
-        saves.import_zip(tmp, keep_token=keep_token, cluster=cluster)
+        await run_in_threadpool(edits.serialized(saves.import_zip), tmp, keep_token, cluster)
     except saves.SaveError as e:
         raise HTTPException(status_code=400, detail=str(e))
     finally:
@@ -97,6 +101,7 @@ class RestoreBody(BaseModel):
 
 
 @router.post("/restore")
+@edits.serialized
 def restore(body: RestoreBody, user=Depends(deps.require_permission("saves.manage"))):
     try:
         saves.restore_backup(body.name, body.cluster)
@@ -106,6 +111,7 @@ def restore(body: RestoreBody, user=Depends(deps.require_permission("saves.manag
 
 
 @router.delete("/backups/{name}")
+@edits.serialized
 def delete(name: str, user=Depends(deps.require_permission("saves.manage"))):
     try:
         saves.delete_backup(name)
@@ -115,6 +121,7 @@ def delete(name: str, user=Depends(deps.require_permission("saves.manage"))):
 
 
 @router.delete("/cluster/{cluster}")
+@edits.serialized
 def delete_cluster(cluster: str, delete_backups: bool = Query(False),
                    user=Depends(deps.require_permission("saves.manage"))):
     try:

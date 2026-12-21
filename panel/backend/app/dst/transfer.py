@@ -7,7 +7,7 @@ import secrets
 import threading
 import time
 
-from .. import config
+from .. import config, edits
 from . import clusterini, credentials, mods, paths, players, worldsettings
 
 
@@ -318,7 +318,9 @@ def preview_transfer(source_type: str, source_id: str, target_cluster: str,
             }],
         })
         total += 1
-    return {"modules": result, "change_count": total}
+    version = edits.revision(source_type, source_id, target_cluster, modules, list_mode,
+                             credential_id, source, target, result)
+    return {"modules": result, "change_count": total, "revision": version}
 
 
 def _apply_cluster_values(cluster: str, values: dict):

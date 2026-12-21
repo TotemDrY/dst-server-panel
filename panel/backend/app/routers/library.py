@@ -5,8 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from .. import deps
-from ..dst import credentials, luaparse, transfer
+from .. import edits
+from .. import config, deps
+from ..dst import credentials, luaparse, process, transfer
 
 router = APIRouter(tags=["library"])
 
@@ -44,6 +45,7 @@ def update_credential(credential_id: str, body: CredentialUpdateBody,
 
 
 @router.delete("/credentials/{credential_id}")
+@edits.serialized
 def delete_credential(credential_id: str,
                       user=Depends(deps.require_permission("settings.edit"))):
     credentials.delete_credential(credential_id)
@@ -51,6 +53,7 @@ def delete_credential(credential_id: str,
 
 
 @router.post("/credentials/{credential_id}/apply")
+@edits.serialized
 def apply_credential(credential_id: str, body: CredentialApplyBody,
                      user=Depends(deps.require_permission("settings.edit"))):
     try:
@@ -72,6 +75,10 @@ class TransferBody(BaseModel):
     modules: list[str] = Field(default_factory=list)
     list_mode: Literal["replace", "merge"] = "replace"
     credential_id: str | None = None
+
+
+class ApplyBody(TransferBody):
+    revision: str
 
 
 def _check_credential_permission(user, credential_id):
@@ -101,6 +108,7 @@ def create_template(body: TemplateBody,
 
 
 @router.delete("/templates/{template_id}")
+@edits.serialized
 def delete_template(template_id: str,
                     user=Depends(deps.require_permission("saves.manage"))):
     _transfer_call(transfer.delete_template, template_id)
@@ -122,18 +130,28 @@ async def import_template(file: UploadFile,
 
 
 @router.post("/migration/preview")
+@edits.serialized
 def preview_migration(body: TransferBody,
                       user=Depends(deps.require_permission("saves.view"))):
     _check_credential_permission(user, body.credential_id)
-    return _transfer_call(
+    result = _transfer_call(
         transfer.preview_transfer, body.source_type, body.source_id,
         body.target_cluster, body.modules, body.list_mode, body.credential_id)
 
 
+    result["active"] = config.get("cluster_name")
+    result["running"] = (body.target_cluster == result["active"] and
+                         all(process.is_running(shard) for shard in config.SHARDS))
+    result["revision"] = edits.revision(result["revision"], result["active"], result["running"])
+    return result
+
+
 @router.post("/migration/apply")
-def apply_migration(body: TransferBody,
+@edits.serialized
+def apply_migration(body: ApplyBody,
                     user=Depends(deps.require_permission("saves.manage"))):
     _check_credential_permission(user, body.credential_id)
+    edits.check(body.revision, preview_migration(body, user)["revision"])
     return _transfer_call(
         transfer.apply_transfer, body.source_type, body.source_id,
         body.target_cluster, body.modules, body.list_mode, body.credential_id)
