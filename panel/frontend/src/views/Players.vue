@@ -153,7 +153,13 @@ async function loadList(key) {
 }
 
 async function retryList(key) {
-  if (dirty[key] && !window.confirm('确定放弃这份名单的未保存修改并重新载入？')) return
+  if (dirty[key]) {
+    try {
+      await ElMessageBox.confirm('重新加载后会丢失本页草稿。请先复制需要保留的 ID。', '重新加载名单', {
+        type: 'warning', confirmButtonText: '放弃并重载', cancelButtonText: '取消',
+      })
+    } catch { return }
+  }
   try {
     await saveStore.refresh()
     await loadList(key)
@@ -169,7 +175,12 @@ async function refreshPlayers() {
     for (const key of Object.keys(listNames)) {
       if (!dirty[key]) loadList(key)
     }
-  } catch (e) { onlineError.value = e.message }
+  } catch (e) {
+    onlineError.value = e.message
+    for (const key of Object.keys(listNames)) {
+      if (!meta[key]) listError[key] = '存档信息读取失败，请重试'
+    }
+  }
 }
 
 function listRows(key) { return lists[key] }

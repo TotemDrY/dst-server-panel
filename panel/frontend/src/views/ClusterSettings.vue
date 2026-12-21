@@ -11,6 +11,9 @@
       </div>
     </div>
 
+    <el-alert v-if="conflict" type="warning" :closable="false" title="服务器配置已变化，当前草稿仍保留。请核对后重新加载。">
+      <el-button @click="reloadIni">放弃草稿并重载</el-button>
+    </el-alert>
     <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
       <el-button @click="load">重新加载</el-button>
     </el-alert>
@@ -298,7 +301,9 @@ function gameModeName(mode) {
 function formSnapshot() {
   return JSON.stringify(Object.entries(values).map(([key, value]) => [key, String(value)]))
 }
-useDraftGuard(() => revision.value && (baseline.value !== formSnapshot() ||
+const conflict = ref(false)
+async function reloadIni() { if (await allowChange()) load() }
+const allowChange = useDraftGuard(() => revision.value && (baseline.value !== formSnapshot() ||
   token.value.trim() || panelCfg.auto_start_shards !== panelInitial.value),
   () => saving.value || savingToken.value || savingPanel.value)
 
@@ -306,6 +311,7 @@ let loadVersion = 0
 
 async function load() {
   const version = ++loadVersion
+  conflict.value = false
   revision.value = ''
   loadError.value = ''
   fields.value = []
@@ -355,6 +361,7 @@ async function saveIni() {
     connectionHasPassword.value = !!connectionPassword.value
     ElMessage.success(result.message)
   } catch (e) {
+    if (e.status === 409) conflict.value = true
     ElMessage.error(e.message)
   } finally {
     saving.value = false

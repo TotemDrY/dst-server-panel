@@ -182,5 +182,5 @@ def backup_config_file(path: str):
     if not os.path.exists(path):
         return
     rel = os.path.relpath(path, config.KLEI_DIR).replace(os.sep, "__")
-    dst = os.path.join(config.CONFIG_BAK_DIR, f"{time.strftime('%Y%m%d_%H%M%S')}__{rel}")
+    dst = os.path.join(config.CONFIG_BAK_DIR, f"{time.strftime('%Y%m%d_%H%M%S')}_{time.time_ns()}__{rel}")
     shutil.copy2(path, dst)

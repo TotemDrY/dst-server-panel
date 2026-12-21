@@ -39,6 +39,9 @@
       </template>
     </el-alert>
 
+    <el-alert v-if="conflict" type="warning" :closable="false" title="存档已发生变化，已保留当前草稿。请核对后重新加载。">
+      <el-button @click="reloadRules">放弃草稿并重载</el-button>
+    </el-alert>
     <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
       <el-button @click="loadSettings">重新加载</el-button>
     </el-alert>
@@ -144,12 +147,15 @@ function isModified(key) {
 function markDirty() { }
 
 const revision = ref('')
+const conflict = ref(false)
+async function reloadRules() { if (await allowChange()) loadSettings() }
 const loadError = ref('')
 let version = 0
-useDraftGuard(() => dirtyCount.value > 0, () => saving.value)
+const allowChange = useDraftGuard(() => dirtyCount.value > 0, () => saving.value)
 
 async function loadSettings() {
   const id = ++version
+  conflict.value = false
   const dir = cluster.value
   const target = shard.value
   revision.value = ''
@@ -204,7 +210,7 @@ function changeShard(nextShard) {
 }
 
 function cancelChanges() {
-  if (!dirtyCount.value) return
+  if (saving.value || !dirtyCount.value) return
   ElMessageBox.confirm('是否放弃所有未保存的修改？', '取消修改', {
     type: 'warning', confirmButtonText: '是', cancelButtonText: '否', confirmButtonClass: 'el-button--danger',
   }).then(() => {
@@ -214,7 +220,7 @@ function cancelChanges() {
 }
 
 async function save() {
-  if (!revision.value || loading.value || saving.value) return
+  if (!revision.value || loading.value || saving.value || !dirtyCount.value) return
   const patch = Object.fromEntries(dirtyKeys.value.map(k => [k, values.value[k]]))
   saving.value = true
   try {
@@ -224,8 +230,10 @@ async function save() {
     original.value = { ...original.value, ...patch }
     revision.value = result.revision
     restartHint.value = saveStore.isWorkingActive
+    onlyModified.value = false
     ElMessage.success(result.message)
   } catch (e) {
+    if (e.status === 409) conflict.value = true
     ElMessage.error(e.message)
   } finally {
     saving.value = false

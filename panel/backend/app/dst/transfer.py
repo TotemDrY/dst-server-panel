@@ -303,10 +303,18 @@ def preview_transfer(source_type: str, source_id: str, target_cluster: str,
             "change_count": count, "changes": changes,
             "truncated": count > len(changes),
         })
+    credential_state = None
     if credential_id:
         matches = [item for item in credentials.list_credentials() if item["id"] == credential_id]
         if not matches:
             raise TransferError("所选凭证不存在或已删除")
+        token_path = os.path.join(paths.resolve_cluster_dir(target_cluster), "cluster_token.txt")
+        try:
+            stat = os.stat(token_path)
+            token_version = (stat.st_ino, stat.st_mtime_ns)
+        except FileNotFoundError:
+            token_version = None
+        credential_state = (matches[0]["updated_at"], token_version)
         configured = paths.has_token(paths.resolve_cluster_dir(target_cluster))
         result.append({
             "key": "credential", "label": "Klei Token", "changed": True,
@@ -319,7 +327,7 @@ def preview_transfer(source_type: str, source_id: str, target_cluster: str,
         })
         total += 1
     version = edits.revision(source_type, source_id, target_cluster, modules, list_mode,
-                             credential_id, source, target, result)
+                             credential_id, credential_state, source, target, result)
     return {"modules": result, "change_count": total, "revision": version}
 
 

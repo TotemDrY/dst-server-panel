@@ -39,6 +39,7 @@ def create_credential(body: CredentialBody,
 
 
 @router.put("/credentials/{credential_id}")
+@edits.serialized
 def update_credential(credential_id: str, body: CredentialUpdateBody,
                       user=Depends(deps.require_permission("settings.edit"))):
     return {"credential": credentials.update_credential(credential_id, body.name, body.note)}

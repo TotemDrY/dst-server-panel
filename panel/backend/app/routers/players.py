@@ -93,4 +93,3 @@ def put_list(name: str, body: ListBody, user=Depends(deps.require_permission("pl
         return get_list(name, user)
     except players.PlayerError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"ok": True}

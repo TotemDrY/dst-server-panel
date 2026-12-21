@@ -109,7 +109,7 @@ button:focus-visible, a:focus-visible {
 .brand img { width: 48px; height: 48px; object-fit: contain; }
 .brand-copy { display: flex; flex-direction: column; gap: 2px; }
 .brand-copy strong, .game-tab, .page-title, .section-heading h2 {
-  font-family: 'STKaiti', 'KaiTi', 'LXGW WenKai', serif;
+  font-family: 'LXGW WenKai', 'STKaiti', 'KaiTi', 'Kaiti SC', 'FangSong', serif;
 }
 .brand-copy strong { color: var(--cream); font-size: 21px; letter-spacing: 4px; font-weight: 600; }
 .brand-copy small { color: var(--muted); font: 10px 'Belisa Plumilla', serif; letter-spacing: 1.4px; }

@@ -178,7 +178,7 @@
       <el-result v-else-if="downloadFailed" icon="error" title="Mod 信息下载失败" sub-title="可能是网络问题，请稍后重试">
         <template #extra><el-button type="primary" @click="openConfig(activeMod)">重试</el-button></template>
       </el-result>
-      <div v-else class="config-content">
+      <div v-else class="config-content" :inert="savingConfig">
         <div v-if="activeMeta?.description" class="mod-desc">{{ activeMeta.description }}</div>
         <div class="cfg-toolbar" v-if="configOptions.length && auth.can('mods.edit')">
           <span>共 {{ configOptions.length }} 项配置</span>
@@ -622,7 +622,6 @@ async function fetchMeta(workshopId) {
   if (meta._downloaded) {
     downloading.value = false
     applyMeta(meta)
-    loadMods()
     return true
   }
   if (meta.download_failed) {
@@ -648,7 +647,7 @@ async function openConfig(row) {
   clearInterval(pollTimer)
   try {
     const done = await fetchMeta(row.workshop_id)
-    if (!done) {
+    if (!done && configDrawer.value && row === activeMod.value) {
       pollTimer = setInterval(async () => {
         try {
           if (await fetchMeta(row.workshop_id)) clearInterval(pollTimer)
