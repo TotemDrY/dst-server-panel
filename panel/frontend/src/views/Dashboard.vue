@@ -17,7 +17,7 @@
     <el-alert v-else-if="status && !status.has_token" type="warning" :closable="false" class="dashboard-alert">
       <template #title>
         尚未配置 Klei 服务器 Token，服务器无法上线。
-        <el-link v-if="auth.can('settings.edit')" type="warning" @click="$router.push('/settings')">前往设置 →</el-link>
+        <el-link v-if="auth.can('settings.edit')" type="warning" @click="openToken">前往设置 →</el-link>
       </template>
     </el-alert>
 
@@ -42,7 +42,7 @@
         <div><strong>{{ (status.game?.online && status.shards.Master.running) ? status.game.players_online ?? 0 : 0 }}</strong><span>在线玩家</span></div>
       </div>
       <div class="world-actions" v-if="auth.can('server.control')">
-        <el-button v-if="!anyRunning" type="primary" size="large" :loading="acting" :disabled="operationRunning" @click="act('start', 'all')">
+        <el-button v-if="!anyRunning" type="primary" size="large" :loading="acting" :disabled="operationRunning || !status.game_installed || !status.has_token" @click="act('start', 'all')">
           <el-icon><VideoPlay /></el-icon>启动世界
         </el-button>
         <template v-else>
@@ -77,7 +77,7 @@
             </span>
             <div v-if="auth.can('server.control')" class="realm-actions">
               <el-button v-if="!status.shards[s].running" size="small" type="primary" :loading="acting"
-                         :disabled="operationRunning" @click="act('start', s)">启动</el-button>
+                         :disabled="operationRunning || !status.game_installed || !status.has_token" @click="act('start', s)">启动</el-button>
               <template v-else>
                 <el-button size="small" text :loading="acting" :disabled="operationRunning" @click="act('restart', s)">重启</el-button>
                 <el-button size="small" text type="danger" :loading="acting" :disabled="operationRunning" @click="confirmStop(s)">停止</el-button>
@@ -149,6 +149,8 @@ import { useServerStore } from '../serverStore'
 
 echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
+import { useSaveStore } from '../saveStore'
+const saveStore = useSaveStore()
 const auth = useAuthStore()
 const serverStore = useServerStore()
 const route = useRoute()
@@ -213,6 +215,7 @@ async function loadStatus(showLoading = true) {
   if (showLoading) statusLoading.value = true
   try {
     status.value = await api('/server/status')
+    if (saveStore.activeDir !== status.value.cluster_name) await saveStore.refresh()
     statusError.value = ''
   } catch (e) {
     statusError.value = e.message
@@ -222,10 +225,30 @@ async function loadStatus(showLoading = true) {
   }
 }
 
-async function act(action, shard) {
+async function openToken() {
+  const target = status.value.cluster_name
+  try {
+    await saveStore.refresh()
+    if (target !== saveStore.activeDir) {
+      ElMessage.warning('开服存档刚刚发生变化，请重新核对')
+      return loadStatus()
+    }
+    saveStore.setWorking(target)
+    await router.push({ path: '/settings', query: { section: 'token' } })
+  } catch (e) { ElMessage.error(e.message) }
+}
+
+async function act(action, shard, target = status.value.cluster_name) {
+  if (action === 'restart') {
+    const label = { all: '森林与洞穴', Master: '森林', Caves: '洞穴' }[shard]
+    try {
+      await ElMessageBox.confirm(`将保存并重启 ${target} 的${label}，在线玩家会断开连接。确定继续？`,
+        '重启服务器', { type: 'warning', confirmButtonText: '保存并重启', cancelButtonText: '取消' })
+    } catch { return }
+  }
   acting.value = true
   try {
-    const result = await api(`/server/${action}`, { method: 'POST', body: { shard } })
+    const result = await api(`/server/${action}`, { method: 'POST', body: { shard, cluster: target } })
     if (action === 'start' || action === 'restart') {
       serverStore.track(result)
       ElMessage.info(action === 'start' ? '服务器正在启动，分片就绪后会自动提示' : '服务器正在重启，完成后会自动提示')
@@ -249,10 +272,11 @@ function clearRestartQuery() {
 }
 
 function confirmStop(shard) {
+  const target = status.value.cluster_name
   ElMessageBox.confirm(
     shard === 'all' ? '将保存并停止所有分片，确定？' : `将保存并停止 ${shard} 分片，确定？`,
     '停止服务器', { type: 'warning', confirmButtonText: '停止', cancelButtonText: '取消' })
-    .then(() => act('stop', shard)).catch(() => {})
+    .then(() => act('stop', shard, target)).catch(() => {})
 }
 
 async function loadLogs() {

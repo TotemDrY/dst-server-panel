@@ -17,13 +17,13 @@
     <div class="console-layout">
       <section class="terminal-panel">
         <div class="terminal-heading">
-          <span><i></i> {{ shard === 'Master' ? '森林世界' : '洞穴世界' }} · Lua 终端</span>
+          <span><i :class="{ online: running[shard] }"></i> {{ shard === 'Master' ? '森林世界' : '洞穴世界' }} · Lua 终端 · {{ running[shard] == null ? '状态未知' : running[shard] ? '运行中' : '已停止' }}</span>
           <el-button size="small" text @click="entries = []">清空记录</el-button>
         </div>
         <div class="console-output" ref="outEl">
           <div class="console-welcome">Don't Starve Together dedicated server console<br />输入 Lua 指令，或使用下方快捷操作。按 ↑ / ↓ 翻阅历史。<br /></div>
-          <div v-for="(entry, i) in entries" :key="i" class="console-entry">
-            <div><span class="time">[{{ entry.time }}]</span> <span class="cmd">&gt; {{ entry.cmd }}</span></div>
+          <div v-for="(entry, i) in visibleEntries" :key="i" class="console-entry">
+            <div><span class="time">[{{ entry.time }} · {{ entry.cluster }} · {{ entry.scope }}]</span> <span class="cmd">&gt; {{ entry.cmd }}</span></div>
             <div v-if="entry.out">{{ entry.out }}</div>
             <div v-if="entry.err" class="err">{{ entry.err }}</div>
           </div>
@@ -117,7 +117,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import { useSaveStore } from '../saveStore'
@@ -126,6 +126,22 @@ const saveStore = useSaveStore()
 const shard = ref('Master')
 const presets = ref([])
 const entries = ref([])
+const running = ref({})
+const visibleEntries = computed(() => entries.value.filter(entry =>
+  entry.cluster === saveStore.activeDir && (!entry.shard || entry.shard === shard.value)))
+let statusTimer
+async function refreshStatus() {
+  try {
+    const result = await api('/console/status')
+    if (saveStore.activeDir !== result.cluster) await saveStore.refresh()
+    running.value = result.running
+  } catch { running.value = {} }
+}
+
+function receipt(all = false) {
+  return { cluster: saveStore.activeDir, shard: all ? null : shard.value,
+    scope: all ? '森林与洞穴' : shard.value === 'Master' ? '森林' : '洞穴', time: now() }
+}
 const command = ref('')
 const sending = ref(false)
 const outEl = ref(null)
@@ -185,12 +201,13 @@ function pushEntry(entry) {
 }
 
 async function send(cmd, label = '') {
+  const context = receipt()
   sending.value = true
   try {
-    const { output } = await api('/console/exec', { method: 'POST', body: { shard: shard.value, command: cmd } })
-    pushEntry({ time: now(), cmd: label ? `${label} → ${cmd}` : cmd, out: output })
+    const { output } = await api('/console/exec', { method: 'POST', body: { cluster: context.cluster, shard: shard.value, command: cmd } })
+    pushEntry({ ...context, cmd: label ? `${label} → ${cmd}` : cmd, out: output })
   } catch (e) {
-    pushEntry({ time: now(), cmd: label ? `${label} → ${cmd}` : cmd, err: e.message })
+    pushEntry({ ...context, cmd: label ? `${label} → ${cmd}` : cmd, err: e.message })
   } finally {
     sending.value = false
   }
@@ -265,15 +282,16 @@ function confirmPreset() {
 }
 
 async function doPreset(preset, params) {
+  const context = receipt(preset.all_shards)
   if (sending.value) return
   sending.value = true
   try {
     const { output, command: cmd } = await api('/console/preset', {
-      method: 'POST', body: { shard: shard.value, preset_id: preset.id, params },
+      method: 'POST', body: { cluster: context.cluster, shard: shard.value, preset_id: preset.id, params },
     })
-    pushEntry({ time: now(), cmd: `${preset.name} → ${cmd}`, out: output })
+    pushEntry({ ...context, cmd: `${preset.name} → ${cmd}`, out: output })
   } catch (e) {
-    pushEntry({ time: now(), cmd: preset.name, err: e.message })
+    pushEntry({ ...context, cmd: preset.name, err: e.message })
   } finally {
     sending.value = false
   }
@@ -329,10 +347,13 @@ function removeShortcut(shortcut) {
     }).catch(() => {})
 }
 
+onBeforeUnmount(() => clearInterval(statusTimer))
 onMounted(async () => {
+  refreshStatus()
+  statusTimer = setInterval(() => { if (!document.hidden) refreshStatus() }, 15000)
   try {
     const [presetData, shortcutData, playerData] = await Promise.all([
-      api('/console/presets'), api('/console/shortcuts'), api('/players/online'),
+      api('/console/presets'), api('/console/shortcuts'), api('/players/online').catch(() => ({ players: [] })),
     ])
     presets.value = presetData.presets
     shortcuts.value = shortcutData.shortcuts
@@ -347,7 +368,8 @@ onMounted(async () => {
 .console-layout { display: flex; flex-direction: column; gap: 20px; }
 .terminal-panel { min-width: 0; }
 .terminal-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 10px; color: var(--text-dim); }
-.terminal-heading i { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 7px var(--success); }
+.terminal-heading i { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--muted); }
+.terminal-heading i.online { background:var(--success); box-shadow:0 0 7px var(--success); }
 .console-output { height: 390px; }
 .console-welcome { margin-bottom: 18px; color: #897657; line-height: 1.7; }
 .console-entry { margin-bottom: 13px; line-height: 1.55; }

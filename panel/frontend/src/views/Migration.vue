@@ -11,7 +11,9 @@
       </div>
     </div>
 
-    <section class="transfer-panel">
+    <el-alert v-if="saveStore.loaded && saveStore.clusters.length === 1 && form.source_type === 'save'"
+              title="当前只有一个存档。请先新建目标存档，或选择配置模板作为来源。" type="info" :closable="false" />
+    <section class="transfer-panel" v-loading="applying">
       <div class="endpoint-grid">
         <div class="endpoint-card">
           <div class="endpoint-heading"><span>配置来源</span><small>SOURCE</small></div>
@@ -45,7 +47,7 @@
             <el-option v-for="cluster in targetClusters" :key="cluster.dir" :value="cluster.dir"
                        :label="`${cluster.name}（${cluster.dir}）`" />
           </el-select>
-          <p class="endpoint-note">应用前会备份目标配置文件。当前开服存档可在应用后直接重启。</p>
+          <p class="endpoint-note">应用前会备份目标配置文件。默认保持当前运行状态。两个分片都在线时，预览后可选择重启。</p>
         </div>
       </div>
 
@@ -80,7 +82,7 @@
       </div>
 
       <div class="transfer-footer">
-        <el-checkbox v-if="targetIsActive && auth.can('server.control')" v-model="restartAfter">应用后重启并等待就绪</el-checkbox>
+        <el-checkbox v-if="previewData?.running && auth.can('server.control')" v-model="restartAfter">应用后重启并等待就绪</el-checkbox>
         <span v-else></span>
         <div>
           <el-button :loading="previewing" :disabled="!canPreview" @click="preview">预览差异</el-button>
@@ -154,7 +156,7 @@ const previewData = ref(null)
 const activePreview = ref('')
 const previewing = ref(false)
 const applying = ref(false)
-const restartAfter = ref(true)
+const restartAfter = ref(false)
 const templateDialog = ref(false)
 const templateName = ref('')
 const savingTemplate = ref(false)
@@ -179,9 +181,10 @@ const form = reactive({
 const targetClusters = computed(() => saveStore.clusters.filter(cluster =>
   form.source_type !== 'save' || cluster.dir !== form.source_id))
 const selectedTemplate = computed(() => templates.value.find(item => item.id === form.source_id))
-const targetIsActive = computed(() => !!saveStore.clusters.find(cluster =>
-  cluster.dir === form.target_cluster && cluster.active))
-const allModulesSelected = computed(() => form.modules.length === moduleOptions.length)
+const availableModules = computed(() => form.source_type === 'template'
+  ? selectedTemplate.value?.modules || [] : moduleOptions.map(m => m.key))
+const allModulesSelected = computed(() => availableModules.value.length > 0 &&
+  availableModules.value.every(key => form.modules.includes(key)))
 const canPreview = computed(() => form.source_id && form.target_cluster && (form.modules.length || form.credential_id))
 
 function payload() {
@@ -192,7 +195,7 @@ function payload() {
   }
 }
 
-function invalidatePreview() { previewData.value = null }
+function invalidatePreview() { previewData.value = null; restartAfter.value = false }
 watch(form, invalidatePreview, { deep: true })
 watch(() => form.source_type, () => {
   form.source_id = form.source_type === 'save'
@@ -212,7 +215,7 @@ function ensureDistinctTarget() {
 }
 
 function toggleAllModules() {
-  form.modules = allModulesSelected.value ? [] : moduleOptions.map(module => module.key)
+  form.modules = allModulesSelected.value ? [] : [...availableModules.value]
 }
 
 async function loadTemplates() {
@@ -225,7 +228,11 @@ async function loadTemplates() {
 async function preview() {
   previewing.value = true
   try {
-    previewData.value = await api('/migration/preview', { method: 'POST', body: payload() })
+    const request = payload()
+    invalidatePreview()
+    const result = await api('/migration/preview', { method: 'POST', body: request })
+    if (JSON.stringify(request) !== JSON.stringify(payload())) return
+    previewData.value = result
     activePreview.value = previewData.value.modules.find(module => module.changed)?.key
       || previewData.value.modules[0]?.key || ''
   } catch (e) {
@@ -237,15 +244,25 @@ async function preview() {
 }
 
 async function apply() {
+  const review = previewData.value
+  if (!review?.change_count || applying.value) return
+  const body = { ...payload(), revision: review.revision }
+  const restart = review.running && restartAfter.value && auth.can('server.control')
+  const target = saveStore.clusters.find(c => c.dir === body.target_cluster)
+  const source = selectedTemplate.value?.name || body.source_id
+  const effect = restart ? '将保存并重启森林和洞穴，在线玩家会掉线。' : '保持当前运行状态。'
   try {
     await ElMessageBox.confirm(
-      `将把所选配置应用到「${saveStore.clusters.find(c => c.dir === form.target_cluster)?.name || form.target_cluster}」，确定继续？`,
-      '应用配置', { type: 'warning', confirmButtonText: '应用', cancelButtonText: '取消' })
+      `从「${source}」向「${target?.name} · ${body.target_cluster}」应用 ${review.change_count} 项变化。${effect}`,
+      '应用配置', { type: 'warning', confirmButtonText: restart ? '应用并重启' : '应用', cancelButtonText: '取消' })
+    if (review !== previewData.value) return
     applying.value = true
-    const result = await api('/migration/apply', { method: 'POST', body: payload() })
-    if (result.restart_required && restartAfter.value && auth.can('server.control')) {
+    const result = await api('/migration/apply', { method: 'POST', body })
+    invalidatePreview()
+    await saveStore.refresh().catch(() => ElMessage.warning('配置已应用，存档列表需要刷新'))
+    if (result.restart_required && restart) {
       try {
-        const restartJob = await api('/server/restart', { method: 'POST', body: { shard: 'all' } })
+        const restartJob = await api('/server/restart', { method: 'POST', body: { shard: 'all', cluster: body.target_cluster } })
         serverStore.track(restartJob, '重启完成，迁移配置已应用')
         await router.push({ path: '/dashboard', query: { restart: 'migration' } })
         return
@@ -257,7 +274,10 @@ async function apply() {
     ElMessage.success(result.restart_required ? '配置已应用，重启后生效' : '配置已应用到目标存档')
     await preview()
   } catch (e) {
-    if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message)
+    if (e.status === 409) {
+      invalidatePreview()
+      ElMessage.warning('来源、目标或运行状态已变化，请重新预览差异')
+    } else if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message)
   } finally {
     applying.value = false
   }
@@ -327,7 +347,7 @@ async function importTemplate() {
 
 onMounted(async () => {
   try {
-    if (!saveStore.loaded) await saveStore.refresh()
+    await saveStore.refresh()
     form.source_id = saveStore.activeDir || saveStore.clusters[0]?.dir || ''
     form.target_cluster = saveStore.clusters.find(cluster => cluster.dir !== form.source_id)?.dir || ''
     await Promise.all([

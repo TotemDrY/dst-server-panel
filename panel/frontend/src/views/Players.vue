@@ -4,14 +4,15 @@
       <div class="page-heading">
         <div class="page-eyebrow">SURVIVORS</div>
         <h1 class="page-title">玩家管理</h1>
-        <div class="page-desc">当前开服：{{ saveStore.activeName }}</div>
+        <div class="page-desc">当前开服：{{ saveStore.activeName }} · {{ saveStore.activeDir }}</div>
       </div>
       <div class="page-actions">
         <span class="online-count"><i></i>{{ online.length }} 人在线</span>
-        <el-button size="small" :loading="loadingOnline" @click="loadOnline(true)">刷新</el-button>
+        <el-button size="small" :loading="loadingOnline" @click="refreshPlayers">刷新</el-button>
       </div>
     </div>
 
+    <el-alert v-if="onlineError" :title="onlineError" type="warning" :closable="false" />
     <div class="players-layout">
       <aside class="online-list" v-loading="loadingOnline">
         <div class="online-list-title">正在冒险</div>
@@ -39,7 +40,7 @@
         </div>
         <div v-if="auth.can('players.manage')" class="player-actions">
           <el-button size="small" @click="editNote(selectedPlayer)">编辑备注</el-button>
-          <el-button size="small" @click="addToList(selectedPlayer, 'whitelist')">加入白名单</el-button>
+          <el-button size="small" :disabled="!editable('whitelist')" @click="addToList(selectedPlayer, 'whitelist')">加入白名单</el-button>
           <el-button size="small" type="warning" @click="kickPlayer(selectedPlayer)">踢出世界</el-button>
           <el-button size="small" type="danger" @click="banPlayer(selectedPlayer)">封禁玩家</el-button>
         </div>
@@ -50,13 +51,19 @@
     <section class="access-panel">
       <el-tabs v-model="activeList">
         <el-tab-pane v-for="(label, key) in listNames" :key="key" :label="label" :name="key">
+          <div v-if="listError[key] || (meta[key] && meta[key].cluster !== saveStore.activeDir)" class="list-error">
+            <span>{{ listError[key] || '开服存档已切换，此处内容属于 ' + meta[key].cluster }}</span>
+            <el-button size="small" @click="retryList(key)">{{ dirty[key] ? '放弃草稿并重载' : '重新加载' }}</el-button>
+          </div>
+          <div v-if="pending[key]">正在载入{{ label }}…</div>
+          <template v-else-if="meta[key]">
           <div class="access-toolbar">
             <el-input v-model="newId[key]" placeholder="输入 Klei ID（KU_ 开头）" class="access-input"
-                      :disabled="!auth.can('players.manage')" @keyup.enter="addId(key)" />
-            <el-button type="primary" :disabled="!auth.can('players.manage')" @click="addId(key)">添加 ID</el-button>
+                      :disabled="!editable(key)" @keyup.enter="addId(key)" />
+            <el-button type="primary" :disabled="!editable(key)" @click="addId(key)">添加 ID</el-button>
             <div class="spacer" />
             <span v-if="dirty[key]" class="unsaved-hint">名单有未保存的更改</span>
-            <el-button :disabled="!auth.can('players.manage') || !dirty[key]" :loading="saving" @click="saveList(key)">保存名单</el-button>
+            <el-button :disabled="!editable(key) || !dirty[key]" :loading="saving" @click="saveList(key)">保存名单</el-button>
           </div>
           <el-table :data="listRows(key)" empty-text="这份名单还是空的" class="mobile-cards access-table">
             <el-table-column label="Klei ID" min-width="220" class-name="access-id-column">
@@ -66,9 +73,10 @@
               <template #default="{ row }">{{ notes[row] || '—' }}</template>
             </el-table-column>
             <el-table-column v-if="auth.can('players.manage')" label="操作" width="100" align="right" class-name="access-action-column">
-              <template #default="{ row }"><el-button link type="danger" @click="removeId(key, row)">移除</el-button></template>
+              <template #default="{ row }"><el-button link type="danger" :disabled="!editable(key)" @click="removeId(key, row)">移除</el-button></template>
             </el-table-column>
           </el-table>
+          </template>
         </el-tab-pane>
       </el-tabs>
     </section>
@@ -82,6 +90,8 @@ import { api } from '../api'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
 
+import { useDraftGuard } from '../draft'
+
 const saveStore = useSaveStore()
 const auth = useAuthStore()
 const online = ref([])
@@ -94,6 +104,11 @@ const lists = reactive({ whitelist: [], blocklist: [], adminlist: [] })
 const dirty = reactive({ whitelist: false, blocklist: false, adminlist: false })
 const newId = reactive({ whitelist: '', blocklist: '', adminlist: '' })
 const saving = ref(false)
+const meta = reactive({})
+const listError = reactive({})
+const pending = reactive({})
+const onlineError = ref('')
+useDraftGuard(() => Object.values(dirty).some(Boolean), () => saving.value)
 let timer = null
 let onlineRequestPending = false
 
@@ -103,9 +118,10 @@ async function loadOnline(showLoading = false) {
   if (showLoading) loadingOnline.value = true
   try {
     const data = await api('/players/online')
+    onlineError.value = ''
     online.value = data.players
     selectedPlayer.value = online.value.find(player => player.userid === selectedPlayer.value?.userid) || online.value[0] || null
-  } catch { } finally {
+  } catch (e) { onlineError.value = e.message } finally {
     onlineRequestPending = false
     loadingOnline.value = false
   }
@@ -115,18 +131,50 @@ async function loadNotes() {
   try { notes.value = (await api('/players/notes')).notes } catch { }
 }
 
-async function loadLists() {
-  await Promise.all(Object.keys(listNames).map(async key => {
-    try {
-      lists[key] = (await api(`/players/lists/${key}`)).ids
-      dirty[key] = false
-    } catch { }
-  }))
+function editable(key) {
+  return auth.can('players.manage') && meta[key] && meta[key].cluster === saveStore.activeDir &&
+    !pending[key] && !listError[key] && !saving.value
+}
+
+async function loadList(key) {
+  if (pending[key]) return
+  pending[key] = true
+  listError[key] = ''
+  try {
+    const data = await api(`/players/lists/${key}`)
+    lists[key] = data.ids
+    meta[key] = { cluster: data.cluster, revision: data.revision }
+    dirty[key] = false
+  } catch (e) {
+    listError[key] = `${listNames[key]}读取失败，${e.message}`
+  } finally {
+    pending[key] = false
+  }
+}
+
+async function retryList(key) {
+  if (dirty[key] && !window.confirm('确定放弃这份名单的未保存修改并重新载入？')) return
+  try {
+    await saveStore.refresh()
+    await loadList(key)
+  } catch (e) { ElMessage.error(e.message) }
+}
+
+async function refreshPlayers() {
+  try {
+    await saveStore.refresh()
+    loadOnline(true)
+    loadNotes()
+    for (const key of Object.keys(listNames)) {
+      if (!dirty[key]) loadList(key)
+    }
+  } catch (e) { onlineError.value = e.message }
 }
 
 function listRows(key) { return lists[key] }
 
 function addId(key) {
+  if (!editable(key)) return
   const id = newId[key].trim()
   if (!id) return
   if (!id.startsWith('KU_')) ElMessage.warning('Klei ID 一般以 KU_ 开头，请确认')
@@ -143,12 +191,16 @@ function removeId(key, id) {
 }
 
 async function saveList(key) {
+  if (!editable(key)) return
   saving.value = true
   try {
-    await api(`/players/lists/${key}`, { method: 'PUT', body: { ids: lists[key] } })
+    const result = await api(`/players/lists/${key}`, { method: 'PUT', body: { ...meta[key], ids: lists[key] } })
+    lists[key] = result.ids
+    meta[key].revision = result.revision
     ElMessage.success(`${listNames[key]}已保存`)
     dirty[key] = false
   } catch (e) {
+    if (e.status === 409) listError[key] = e.message
     ElMessage.error(e.message)
   } finally {
     saving.value = false
@@ -156,6 +208,8 @@ async function saveList(key) {
 }
 
 function addToList(row, key) {
+  if (!editable(key)) return
+  activeList.value = key
   if (!lists[key].includes(row.userid)) {
     lists[key].push(row.userid)
     dirty[key] = true
@@ -166,10 +220,11 @@ function addToList(row, key) {
 }
 
 function kickPlayer(row) {
+  const target = saveStore.activeDir
   ElMessageBox.confirm(`确定将 ${row.name} 踢出服务器？`, '踢出玩家', { type: 'warning' })
     .then(async () => {
       try {
-        await api('/players/kick', { method: 'POST', body: { userid: row.userid } })
+        await api('/players/kick', { method: 'POST', body: { userid: row.userid, cluster: target } })
         ElMessage.success('已踢出')
         setTimeout(loadOnline, 1500)
       } catch (e) { ElMessage.error(e.message) }
@@ -177,14 +232,15 @@ function kickPlayer(row) {
 }
 
 function banPlayer(row) {
+  const target = saveStore.activeDir
   ElMessageBox.confirm(`确定封禁 ${row.name}（${row.userid}）？封禁后无法进入服务器。`, '封禁玩家',
     { type: 'error', confirmButtonText: '封禁' })
     .then(async () => {
       try {
-        await api('/players/ban', { method: 'POST', body: { userid: row.userid } })
+        await api('/players/ban', { method: 'POST', body: { userid: row.userid, cluster: target } })
         ElMessage.success('已封禁，并加入黑名单')
         if (!dirty.blocklist) {
-          lists.blocklist = (await api('/players/lists/blocklist')).ids
+          await loadList('blocklist')
         }
         setTimeout(loadOnline, 1500)
       } catch (e) { ElMessage.error(e.message) }
@@ -204,17 +260,20 @@ function editNote(row) {
 }
 
 onMounted(() => {
-  loadOnline(true)
-  loadNotes()
-  loadLists()
+  refreshPlayers()
+  window.addEventListener('focus', refreshPlayers)
   timer = setInterval(() => {
     if (!document.hidden) loadOnline()
   }, 15000)
 })
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  window.removeEventListener('focus', refreshPlayers)
+})
 </script>
 
 <style scoped>
+.list-error { display:flex; flex-wrap:wrap; gap:10px; align-items:center; color:var(--gold-bright); margin-bottom:12px; }
 .online-count { display: flex; align-items: center; gap: 7px; color: var(--success); }
 .online-count i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .players-layout { min-height: 280px; display: grid; grid-template-columns: minmax(300px, .9fr) minmax(0, 1.3fr); border: 1px solid var(--line-soft); }

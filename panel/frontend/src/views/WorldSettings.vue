@@ -8,7 +8,7 @@
       <div class="page-actions page-actions--config">
         <SaveScopeSelect />
         <el-tag v-if="!auth.can('world.edit')">只读模式</el-tag>
-        <template v-else>
+        <template v-else-if="revision">
           <span v-if="dirtyCount" class="unsaved-count">{{ dirtyCount }} 项未保存</span>
           <el-button size="small" :disabled="!dirtyCount" @click="cancelChanges">取消修改</el-button>
           <el-button type="primary" :disabled="!dirtyCount" :loading="saving" @click="save">应用更改</el-button>
@@ -39,8 +39,11 @@
       </template>
     </el-alert>
 
-    <div v-loading="loading" class="settings-browser">
-      <el-empty v-if="!groups.length" description="设置目录尚未生成，需要先安装游戏服务端" />
+    <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
+      <el-button @click="loadSettings">重新加载</el-button>
+    </el-alert>
+    <div v-else v-loading="loading || saving" class="settings-browser">
+      <el-empty v-if="!groups.length && !loading" description="设置目录尚未生成，需要先安装游戏服务端" />
       <template v-else>
         <aside class="settings-nav">
           <div class="settings-nav-title">规则目录</div>
@@ -78,11 +81,16 @@
         </section>
       </template>
     </div>
+    <div v-if="dirtyCount && revision" class="mobile-save">
+      <span>{{ dirtyCount }} 项未保存</span>
+      <el-button size="small" :disabled="saving" @click="cancelChanges">取消修改</el-button>
+      <el-button type="primary" :loading="saving" @click="save">应用更改</el-button>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { QuestionFilled, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
@@ -92,6 +100,8 @@ import { useSaveStore } from '../saveStore'
 import { useServerStore } from '../serverStore'
 import CycleSelect from '../components/CycleSelect.vue'
 import SaveScopeSelect from '../components/SaveScopeSelect.vue'
+
+import { useDraftGuard } from '../draft'
 
 const auth = useAuthStore()
 const saveStore = useSaveStore()
@@ -133,19 +143,35 @@ function isModified(key) {
 }
 function markDirty() { }
 
-async function loadCatalog() {
-  catalog.value = await api(`/worldsettings/catalog?shard=${shard.value}`)
-}
+const revision = ref('')
+const loadError = ref('')
+let version = 0
+useDraftGuard(() => dirtyCount.value > 0, () => saving.value)
 
 async function loadSettings() {
-  if (!cluster.value) return
+  const id = ++version
+  const dir = cluster.value
+  const target = shard.value
+  revision.value = ''
+  loadError.value = ''
+  values.value = {}
+  original.value = {}
+  catalog.value = { groups: [] }
   loading.value = true
   restartHint.value = false
   try {
-    const [, current] = await Promise.all([
-      loadCatalog(),
-      api(`/worldsettings?shard=${shard.value}&cluster=${encodeURIComponent(cluster.value || '')}`),
+    if (!dir) {
+      await saveStore.refresh()
+      if (!cluster.value) throw new Error('没有可编辑的存档')
+      return
+    }
+    const [rules, current] = await Promise.all([
+      api(`/worldsettings/catalog?shard=${target}`),
+      api(`/worldsettings?shard=${target}&cluster=${encodeURIComponent(dir)}`),
     ])
+    if (id !== version || dir !== cluster.value || target !== shard.value) return
+    catalog.value = rules
+    revision.value = current.revision
     const merged = {}
     for (const group of catalog.value.groups || []) {
       for (const setting of group.settings) {
@@ -156,14 +182,14 @@ async function loadSettings() {
     original.value = JSON.parse(JSON.stringify(merged))
     activeGroup.value = catalog.value.groups?.[0]?.key || ''
   } catch (e) {
-    ElMessage.error(e.message)
+    if (version === id) loadError.value = '规则读取失败，' + e.message
   } finally {
-    loading.value = false
+    if (version === id) loading.value = false
   }
 }
 
 function changeShard(nextShard) {
-  if (nextShard === shard.value) return
+  if (saving.value || nextShard === shard.value) return
   if (!dirtyCount.value) {
     shard.value = nextShard
     loadSettings()
@@ -188,12 +214,15 @@ function cancelChanges() {
 }
 
 async function save() {
+  if (!revision.value || loading.value || saving.value) return
+  const patch = Object.fromEntries(dirtyKeys.value.map(k => [k, values.value[k]]))
   saving.value = true
   try {
     const result = await api('/worldsettings', {
-      method: 'PUT', body: { shard: shard.value, settings: values.value, cluster: cluster.value },
+      method: 'PUT', body: { shard: shard.value, settings: patch, cluster: cluster.value, revision: revision.value },
     })
     original.value = JSON.parse(JSON.stringify(values.value))
+    revision.value = result.revision
     restartHint.value = saveStore.isWorkingActive
     ElMessage.success(result.message)
   } catch (e) {
@@ -209,7 +238,7 @@ function restartNow() {
   })
     .then(async () => {
       try {
-        const result = await api('/server/restart', { method: 'POST', body: { shard: 'all' } })
+        const result = await api('/server/restart', { method: 'POST', body: { shard: 'all', cluster: cluster.value } })
         serverStore.track(result, '重启完成，修改已应用')
         restartHint.value = false
         ElMessage.info('服务器正在重启，总览页面会显示进度')
@@ -222,16 +251,16 @@ watch(filteredGroups, list => {
   if (list.length && !list.some(g => g.key === activeGroup.value)) activeGroup.value = list[0].key
 })
 
-onMounted(async () => {
-  if (!saveStore.loaded) await saveStore.refresh()
-  await loadSettings()
-})
-watch(() => saveStore.working, () => {
-  if (saveStore.loaded) loadSettings()
-})
+watch(cluster, loadSettings, { immediate: true, flush: 'sync' })
 </script>
 
 <style scoped>
+.mobile-save { display: none; }
+@media (max-width: 680px) {
+  .world-page:has(.mobile-save) .page-actions > :not(.config-scope-select) { display:none; }
+  .mobile-save { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; position:sticky; bottom:0; z-index:4; background:#332516; padding:8px 4px; border-top:1px solid var(--gold); font-size:13px; }
+}
+
 .unsaved-count { color: var(--gold-bright); font-size: 13px; }
 .world-toolbar { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
 .world-search { width: 220px; }

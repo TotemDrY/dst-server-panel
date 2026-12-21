@@ -44,10 +44,11 @@
         <el-table-column label="分片" min-width="140" class-name="save-shards-column">
           <template #default="{ row }">{{ shardNames(row) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="450" align="right" class-name="save-actions-column">
+        <el-table-column label="操作" width="520" align="right" class-name="save-actions-column">
           <template #default="{ row }">
+            <el-button v-if="editorPath" size="small" text @click.stop="editSave(row.dir)">编辑配置</el-button>
             <el-button v-if="!row.active && auth.can('saves.activate')" size="small"
-                       :loading="activatingDir === row.dir" @click="activate(row)">用它开服</el-button>
+                       :loading="activatingDir === row.dir" @click="activate(row)">设为开服存档</el-button>
             <el-button v-if="auth.can('saves.download')" size="small" text @click="downloadSave(row)">下载</el-button>
             <el-button v-if="auth.can('saves.backup')" size="small" text :loading="backupDir === row.dir"
                        @click="openBackup(row)">备份</el-button>
@@ -137,7 +138,7 @@
     </el-dialog>
 
     <el-dialog v-model="createDialog" title="新建空存档" width="460px" :close-on-click-modal="false">
-      <el-form label-position="top" @submit.prevent="createSave">
+      <el-form label-position="top" @submit.prevent="createSave(false)">
         <el-form-item label="存档名称">
           <el-input v-model="createForm.name" placeholder="例如：冬日小队" maxlength="64" autofocus />
         </el-form-item>
@@ -148,14 +149,15 @@
       <div class="dialog-note">只创建独立的空存档，不影响当前开服。创建后可直接上传 ZIP。</div>
       <template #footer>
         <el-button @click="createDialog = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="createSave">创建并继续上传</el-button>
+        <el-button :loading="creating" @click="createSave(true)">创建并上传 ZIP</el-button>
+        <el-button type="primary" :loading="creating" @click="createSave(false)">{{ editorPath ? '创建并配置' : '创建空存档' }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="uploadDialog" :title="`上传替换：${uploadTarget?.name || ''}`" width="500px" :close-on-click-modal="false">
+    <el-dialog destroy-on-close v-model="uploadDialog" :title="`上传替换：${uploadTarget?.name || ''}`" width="500px" :close-on-click-modal="false">
       <el-alert type="warning" :closable="false" class="upload-alert"
-                :title="`ZIP 内容将替换「${uploadTarget?.name}」，替换前会自动备份。${uploadTarget?.active ? '该存档正在开服，需要先停止服务器。' : ''}`" />
-      <el-upload drag :auto-upload="false" :limit="1" accept=".zip"
+                :title="`ZIP 内容将替换「${uploadTarget?.name}」，替换前会自动备份。${uploadTarget?.active ? '若该存档正在运行，请先停止服务器。' : ''}`" />
+      <el-upload :key="uploadKey" drag :auto-upload="false" :limit="1" accept=".zip"
                  :on-change="f => uploadFile = f.raw" :on-remove="() => uploadFile = null">
         <div>将存档 ZIP 放在这里，或 <em>点击选择</em></div>
       </el-upload>
@@ -211,9 +213,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, downloadUrl } from '../api'
 
 
+import { useRouter } from 'vue-router'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
 
+const router = useRouter()
 const auth = useAuthStore()
 const saveStore = useSaveStore()
 const loadingClusters = ref(false)
@@ -230,7 +234,15 @@ const creating = ref(false)
 const createForm = reactive({ name: '', dir: '' })
 const uploadDialog = ref(false)
 const uploadTarget = ref(null)
+const uploadKey = ref(0)
 const uploadFile = ref(null)
+const editorPath = computed(() => auth.can('world.view') ? '/world' :
+  auth.can('settings.view') ? '/settings' : auth.can('mods.view') ? '/mods' : '')
+
+function editSave(dir) {
+  saveStore.setWorking(dir)
+  router.push(editorPath.value)
+}
 const keepToken = ref(true)
 const uploading = ref(false)
 const viewMode = ref('current')
@@ -280,16 +292,20 @@ function selectSave(row) {
   loadBackups()
 }
 
+let backupRequest = 0
 async function loadBackups() {
+  const request = ++backupRequest
+  backups.value = []
   if (!selectedSaveDir.value) return
   loadingBackups.value = true
   try {
     const data = await api(`/saves/backups?cluster=${encodeURIComponent(selectedSaveDir.value)}`)
+    if (request !== backupRequest) return
     backups.value = data.backups.filter(row => row.cluster === selectedSaveDir.value || !row.cluster)
   } catch (e) {
     ElMessage.error(e.message)
   } finally {
-    loadingBackups.value = false
+    if (request === backupRequest) loadingBackups.value = false
   }
 }
 
@@ -367,7 +383,8 @@ function openCreate() {
   createDialog.value = true
 }
 
-async function createSave() {
+async function createSave(upload = false) {
+  if (creating.value) return
   if (!createForm.name.trim()) return ElMessage.warning('请输入存档名称')
   creating.value = true
   try {
@@ -378,8 +395,10 @@ async function createSave() {
     await saveStore.refresh()
     selectedSaveDir.value = result.dir
     await loadBackups()
-    ElMessage.success('空存档已创建，可继续上传 ZIP')
-    openUpload({ dir: result.dir, name: result.name, active: false })
+    saveStore.setWorking(result.dir)
+    ElMessage.success('已创建并选为编辑存档，开服存档不变')
+    if (upload) openUpload({ dir: result.dir, name: result.name, active: false })
+    else if (editorPath.value) editSave(result.dir)
   } catch (e) {
     ElMessage.error(e.message)
   } finally {
@@ -388,6 +407,7 @@ async function createSave() {
 }
 
 function openUpload(row) {
+  uploadKey.value++
   uploadTarget.value = row
   uploadFile.value = null
   keepToken.value = true

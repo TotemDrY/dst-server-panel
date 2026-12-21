@@ -11,7 +11,11 @@
       </div>
     </div>
 
-    <div class="server-settings-layout" v-loading="loading">
+    <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
+      <el-button @click="load">重新加载</el-button>
+    </el-alert>
+    <div v-else-if="!revision" v-loading="true" style="min-height:240px"></div>
+    <div v-else class="server-settings-layout" v-loading="loading || saving || savingToken">
       <aside class="server-settings-nav">
         <button :class="{ active: activeSection === 'cluster' }" @click="activeSection = 'cluster'">
           <img src="/assets/dstui/icon_gears.png?v=4" alt="" /><span>集群配置<small>cluster.ini</small></span>
@@ -120,7 +124,7 @@
           <el-switch v-model="panelCfg.auto_start_shards" />
         </div>
         <div class="panel-setting-row">
-          <div><strong>切换开服存档</strong><p>在顶栏选择需要编辑的存档，再点击“用它开服”即可切换。</p></div>
+          <div><strong>切换开服存档</strong><p>停服后，前往存档列表，在对应行点击“设为开服存档”。</p></div>
         </div>
         <div class="settings-save-bar"><span></span><el-button type="primary" :loading="savingPanel" @click="savePanel">保存面板设置</el-button></div>
       </section>
@@ -195,6 +199,14 @@ import { useSaveStore } from '../saveStore'
 import CycleSelect from '../components/CycleSelect.vue'
 import SaveScopeSelect from '../components/SaveScopeSelect.vue'
 
+import { useDraftGuard } from '../draft'
+import { useRoute } from 'vue-router'
+
+const route = useRoute()
+const revision = ref('')
+const baseline = ref('')
+const loadError = ref('')
+const panelInitial = ref(false)
 const auth = useAuthStore()
 const saveStore = useSaveStore()
 const fields = ref([])
@@ -210,12 +222,12 @@ const credentialDialog = ref(false)
 const editingCredentialId = ref('')
 const savingCredential = ref(false)
 const credentialForm = reactive({ name: '', token: '', note: '' })
-const activeSection = ref('cluster')
+const activeSection = ref(route.query.section === 'token' ? 'token' : 'cluster')
 const connectionHost = ref(window.location.hostname || '')
 const connectionPort = ref(10999)
 const connectionPassword = ref('')
 const connectionHasPassword = ref(false)
-const panelCfg = reactive({ auto_start_shards: false, cluster_name: '' })
+const panelCfg = reactive({ auto_start_shards: false })
 const gameVersion = ref({ running_shards: [] })
 const checkingVersion = ref(false)
 const updateState = reactive({ status: 'idle', attempt: 0, max_attempts: 3, message: '', log: [] })
@@ -283,15 +295,27 @@ function gameModeName(mode) {
   return { survival: '生存', relaxed: '轻松', wilderness: '荒野', lightsout: '暗无天日', endless: '无尽' }[mode] || mode
 }
 
+function formSnapshot() {
+  return JSON.stringify(Object.entries(values).map(([key, value]) => [key, String(value)]))
+}
+useDraftGuard(() => revision.value && (baseline.value !== formSnapshot() ||
+  token.value.trim() || panelCfg.auto_start_shards !== panelInitial.value),
+  () => saving.value || savingToken.value || savingPanel.value)
+
 let loadVersion = 0
 
 async function load() {
   const version = ++loadVersion
+  revision.value = ''
+  loadError.value = ''
+  fields.value = []
+  for (const key of Object.keys(values)) delete values[key]
+  token.value = ''
   loading.value = true
   try {
     if (!saveStore.loaded) await saveStore.refresh()
     const dir = saveStore.working
-    if (!dir) return
+    if (!dir) throw new Error('没有可编辑的存档')
     const data = await api(`/cluster/ini?cluster=${encodeURIComponent(dir)}`)
     if (version !== loadVersion || dir !== saveStore.working) return
     fields.value = data.fields
@@ -305,19 +329,28 @@ async function load() {
       const [panelResult] = await Promise.all([api('/cluster/panel'), loadCredentials()])
       if (version !== loadVersion) return
       panelCfg.auto_start_shards = panelResult.config.auto_start_shards
-      panelCfg.cluster_name = panelResult.config.cluster_name
+      panelInitial.value = panelCfg.auto_start_shards
     }
+    baseline.value = formSnapshot()
+    revision.value = data.revision
   } catch (e) {
-    if (version === loadVersion) ElMessage.error(e.message)
+    if (version === loadVersion) loadError.value = '无法打开存档设置，' + e.message
   } finally {
     if (version === loadVersion) loading.value = false
   }
 }
 
 async function saveIni() {
+  if (!revision.value || loading.value || saving.value) return
   saving.value = true
   try {
-    const result = await api('/cluster/ini', { method: 'PUT', body: { values: { ...values }, cluster: saveStore.working } })
+    const result = await api('/cluster/ini', { method: 'PUT', body: { values: { ...values }, cluster: saveStore.working, revision: revision.value } })
+    revision.value = result.revision
+    for (const key of Object.keys(values)) {
+      if (typeof values[key] === 'string') values[key] = values[key].trim()
+    }
+    baseline.value = formSnapshot()
+    await saveStore.refresh().catch(() => ElMessage.warning('配置已保存，存档名称刷新失败'))
     connectionPassword.value = values['NETWORK.cluster_password'] || ''
     connectionHasPassword.value = !!connectionPassword.value
     ElMessage.success(result.message)
@@ -406,6 +439,7 @@ async function savePanel() {
   savingPanel.value = true
   try {
     const result = await api('/cluster/panel', { method: 'PUT', body: { ...panelCfg } })
+    panelInitial.value = panelCfg.auto_start_shards
     ElMessage.success(result.message)
   } catch (e) {
     ElMessage.error(e.message)
@@ -495,7 +529,7 @@ onMounted(() => {
 onBeforeUnmount(() => clearInterval(updatePoll))
 watch(() => saveStore.working, () => {
   if (saveStore.loaded) load()
-})
+}, { flush: 'sync' })
 </script>
 
 <style scoped>
