@@ -154,7 +154,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog destroy-on-close v-model="uploadDialog" :title="`上传替换：${uploadTarget?.name || ''}`" width="500px" :close-on-click-modal="false">
+    <el-dialog destroy-on-close v-model="uploadDialog" :title="`上传替换：${uploadTarget?.name || ''} · ${uploadTarget?.dir || ''}`" width="500px" :close-on-click-modal="false">
       <el-alert type="warning" :closable="false" class="upload-alert"
                 :title="`ZIP 内容将替换「${uploadTarget?.name}」，替换前会自动备份。${uploadTarget?.active ? '若该存档正在运行，请先停止服务器。' : ''}`" />
       <el-upload :key="uploadKey" drag :auto-upload="false" :limit="1" accept=".zip"
@@ -339,6 +339,8 @@ async function activate(row) {
   activatingDir.value = row.dir
   try {
     await saveStore.activate(row.dir)
+    selectedSaveDir.value = row.dir
+    await loadBackups()
     ElMessage.success(`已将「${row.name}」设为开服存档，启动后生效`)
   } catch (e) {
     ElMessage.error(e.message)

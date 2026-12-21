@@ -26,7 +26,7 @@ const workingDir = computed({
 </script>
 
 <style scoped>
-.config-scope-select { min-width: min(320px, 100%); display: flex; align-items: center; gap: 9px; }
+.config-scope-select { width: 320px; max-width: 100%; display: flex; align-items: center; gap: 9px; }
 .config-scope-select > span { color: var(--text-dim); font-size: 12px; white-space: nowrap; }
 .config-scope-select .el-select { flex: 1; }
 @media (max-width: 680px) {

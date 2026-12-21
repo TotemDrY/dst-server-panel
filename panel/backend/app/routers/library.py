@@ -137,8 +137,6 @@ def preview_migration(body: TransferBody,
     result = _transfer_call(
         transfer.preview_transfer, body.source_type, body.source_id,
         body.target_cluster, body.modules, body.list_mode, body.credential_id)
-
-
     result["active"] = config.get("cluster_name")
     result["running"] = (body.target_cluster == result["active"] and
                          all(process.is_running(shard) for shard in config.SHARDS))

@@ -137,7 +137,7 @@ function editable(key) {
 }
 
 async function loadList(key) {
-  if (pending[key]) return
+  if (pending[key] || saving.value) return
   pending[key] = true
   listError[key] = ''
   try {
@@ -163,6 +163,7 @@ async function retryList(key) {
 async function refreshPlayers() {
   try {
     await saveStore.refresh()
+    onlineError.value = ''
     loadOnline(true)
     loadNotes()
     for (const key of Object.keys(listNames)) {
@@ -200,7 +201,10 @@ async function saveList(key) {
     ElMessage.success(`${listNames[key]}已保存`)
     dirty[key] = false
   } catch (e) {
-    if (e.status === 409) listError[key] = e.message
+    if (e.status === 409) {
+      listError[key] = e.message
+      await saveStore.refresh().catch(() => {})
+    }
     ElMessage.error(e.message)
   } finally {
     saving.value = false

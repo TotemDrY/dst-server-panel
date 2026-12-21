@@ -221,7 +221,7 @@ async function save() {
     const result = await api('/worldsettings', {
       method: 'PUT', body: { shard: shard.value, settings: patch, cluster: cluster.value, revision: revision.value },
     })
-    original.value = JSON.parse(JSON.stringify(values.value))
+    original.value = { ...original.value, ...patch }
     revision.value = result.revision
     restartHint.value = saveStore.isWorkingActive
     ElMessage.success(result.message)
