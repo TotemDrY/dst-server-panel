@@ -26,12 +26,15 @@
 
     <el-skeleton v-if="!status && statusLoading" animated :rows="6" class="dashboard-skeleton" />
 
+    <SetupWizard v-if="status && (auth.can('server.update') || auth.can('settings.edit'))"
+                 :status="status" @refresh="loadStatus(false)" />
+
     <section v-if="status" class="world-overview">
       <div class="world-emblem"><img src="/assets/dstui/icon_mapscroll.png?v=4" alt="" /></div>
       <div class="world-identity">
         <div class="page-eyebrow">当前开服存档</div>
-        <h2>{{ status.cluster_name }}</h2>
-        <div class="world-meta">游戏版本 {{ status.version || '未知' }}<span>·</span>森林与洞穴</div>
+        <h2>{{ saveStore.clusters.length ? status.cluster_name : '尚未创建存档' }}</h2>
+        <div class="world-meta">{{ saveStore.clusters.length ? `游戏版本 ${status.version || '未知'}` : '完成上方向导后生成第一个世界' }}<span>·</span>森林与洞穴</div>
       </div>
       <div class="world-state" :class="operationRunning ? 'partial' : allRunning ? 'online' : anyRunning ? 'partial' : 'offline'">
         <span class="state-dot"></span>{{ operationRunning ? `世界${operationName}中` : allRunning ? '世界运行中' : anyRunning ? '部分分片运行' : '服务器已停止' }}
@@ -146,6 +149,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { api } from '../api'
 import { useAuthStore } from '../store'
 import { useServerStore } from '../serverStore'
+import SetupWizard from '../components/SetupWizard.vue'
 
 echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 

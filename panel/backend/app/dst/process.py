@@ -13,7 +13,7 @@ import threading
 import time
 
 from .. import config
-from . import paths
+from . import activation, paths
 
 CONSOLE_LOG = "panel_console.log"
 _console_locks = {shard: threading.Lock() for shard in config.SHARDS}
@@ -290,6 +290,10 @@ def _operation_worker(targets: list, save: bool, operation: str):
                 raise ProcessError(f"{names[shard]}分片启动失败：{error}")
             with _restart_lock:
                 _restart_job["restarted"].append(shard)
+        if set(targets) == set(config.SHARDS):
+            active_cluster = config.get("cluster_name")
+            activation.capture(active_cluster)
+            activation.clear(active_cluster)
         shard_text = "与".join(names[s] for s in targets)
         _set_restart_job(status="success", current_shard=None, finished_at=time.time(),
                          message=f"{shard_text}分片已{label}并就绪")

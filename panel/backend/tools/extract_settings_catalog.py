@@ -5,9 +5,9 @@
 - data/databundles/scripts.zip 内 scripts/map/customize.lua 的 WORLDSETTINGS_GROUP
 - scripts/languages/chinese_s.po 的官方中文翻译
 
-输出：panel/data/settings_catalog.json
+输出：panel/data/settings_catalog.json（原子替换）
   {"Master": {"groups": [{key,name,order,settings:[{key,name,default,options:[{value,name}]}]}]},
-   "Caves": {...}}
+   "Caves": {...}, "_meta": {schema_version,build_id,generated_at,warnings}}
 
 用法: .venv/bin/python tools/extract_settings_catalog.py
 """
@@ -15,6 +15,8 @@ import json
 import os
 import re
 import sys
+import tempfile
+import time
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -183,6 +185,17 @@ def parse_settings_group(lua: str) -> list:
     return groups
 
 
+def installed_build_id() -> str:
+    path = os.path.join(config.DST_INSTALL_DIR, "steamapps", "appmanifest_343050.acf")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            content = f.read()
+    except OSError:
+        return ""
+    match = re.search(r'"buildid"\s+"(\d+)"', content)
+    return match.group(1) if match else ""
+
+
 def main():
     scripts_zip = os.path.join(config.DST_INSTALL_DIR, "data", "databundles", "scripts.zip")
     if not os.path.exists(scripts_zip):
@@ -234,11 +247,28 @@ def main():
         groups_out.sort(key=lambda x: x["order"])
         catalog[shard] = {"groups": groups_out}
 
+    catalog["_meta"] = {
+        "schema_version": 1,
+        "build_id": installed_build_id(),
+        "generated_at": time.time(),
+        "warnings": sorted(unresolved),
+    }
     os.makedirs(os.path.dirname(config.CATALOG_PATH), exist_ok=True)
-    with open(config.CATALOG_PATH, "w", encoding="utf-8") as f:
-        json.dump(catalog, f, ensure_ascii=False, indent=1)
+    fd, tmp_path = tempfile.mkstemp(prefix="settings_catalog_", suffix=".tmp",
+                                    dir=os.path.dirname(config.CATALOG_PATH))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(catalog, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, config.CATALOG_PATH)
+    finally:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
 
-    for shard in catalog:
+    for shard in SHARD_WORLDS:
         n_settings = sum(len(g["settings"]) for g in catalog[shard]["groups"])
         print(f"{shard}: {len(catalog[shard]['groups'])} 组, {n_settings} 个设置项")
     if unresolved:

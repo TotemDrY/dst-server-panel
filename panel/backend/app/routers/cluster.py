@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from .. import edits
 from .. import config, deps
-from ..dst import clusterini, paths
+from ..dst import activation, clusterini, paths
 
 router = APIRouter(prefix="/cluster", tags=["cluster"])
 
@@ -46,6 +46,11 @@ class CreateBody(BaseModel):
     backup: str | None = Field(default=None, max_length=255)
 
 
+@router.get("/restart-pending")
+def restart_pending(user=Depends(deps.current_user)):
+    return {"pending": activation.entries()}
+
+
 @router.post("/create")
 @edits.serialized
 def create(body: CreateBody, user=Depends(deps.require_permission("saves.manage"))):
@@ -66,6 +71,7 @@ def create(body: CreateBody, user=Depends(deps.require_permission("saves.manage"
             paths.ensure_cluster_skeleton(directory, display_name)
     except saves.SaveError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    activation.forget(directory)
     return {"ok": True, "dir": directory, "name": display_name, "from_backup": bool(body.backup)}
 
 
@@ -153,8 +159,10 @@ def put_ini(body: IniBody, user=Depends(deps.require_permission("settings.edit")
         ini.setdefault(section, {})[key] = value
     paths.backup_config_file(path)
     clusterini.write_ini(path, ini)
-    return {"ok": True, "revision": edits.revision(os.path.dirname(path), clusterini.read_ini(path)),
-            "message": "已保存，下次启动时生效"}
+    revision = edits.revision(os.path.dirname(path), clusterini.read_ini(path))
+    if revision != body.revision:
+        activation.mark(body.cluster, "集群配置")
+    return {"ok": True, "revision": revision, "message": "已保存，下次启动时生效"}
 
 
 class TokenBody(BaseModel):
@@ -170,9 +178,17 @@ def put_token(body: TokenBody, user=Depends(deps.require_permission("settings.ed
                             detail="token 格式不正确（应以 pds-g^ 开头），请到 Klei 官网复制")
     cdir = _resolve_cluster(body.cluster)
     token_file = os.path.join(cdir, "cluster_token.txt")
+    previous = ""
+    try:
+        with open(token_file, encoding="utf-8") as f:
+            previous = f.read().strip()
+    except OSError:
+        pass
     with open(token_file, "w", encoding="utf-8") as f:
         f.write(body.token.strip() + "\n")
     os.chmod(token_file, 0o600)
+    if previous != body.token.strip():
+        activation.mark(body.cluster or config.get("cluster_name"), "Klei Token")
     return {"ok": True}
 
 
@@ -217,6 +233,15 @@ def put_panel_config(body: PanelConfigBody, user=Depends(deps.require_permission
                 shutil.move(old_dir, new_dir)
             except OSError as e:
                 raise HTTPException(status_code=400, detail=f"迁移存档目录失败: {e}")
+            previous_cluster = cfg["cluster_name"]
+            pending = dict(cfg.get("restart_pending", {}))
+            if previous_cluster in pending:
+                pending[new_name] = pending.pop(previous_cluster)
+                cfg["restart_pending"] = pending
+            snapshots = dict(cfg.get("running_config_snapshots", {}))
+            if previous_cluster in snapshots:
+                snapshots[new_name] = snapshots.pop(previous_cluster)
+                cfg["running_config_snapshots"] = snapshots
             cfg["cluster_name"] = new_name
             config.save_config(cfg)
             return {"ok": True, "message": "面板设置已保存（集群目录已迁移）"}

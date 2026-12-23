@@ -1,10 +1,15 @@
-"""玩家管理：在线列表（控制台查询）、踢出/封禁、三个名单文件。"""
+"""玩家管理：在线与历史玩家、踢出/封禁、三个名单文件。"""
+import asyncio
 import json
+import logging
 import os
 import re
+import time
 
-from .. import config
+from .. import config, db
 from . import paths, process
+
+log = logging.getLogger("dst-panel.players")
 
 LIST_FILES = {
     "whitelist": "whitelist.txt",
@@ -116,6 +121,50 @@ def online_players() -> list:
         if len(parts) == 3:
             players.append({"name": parts[0], "userid": parts[1], "ping": parts[2]})
     return players
+
+
+def record_online(cluster: str, rows: list):
+    now = time.time()
+    for row in rows:
+        try:
+            userid = _validate_id(row.get("userid", ""))
+        except PlayerError:
+            continue
+        name = str(row.get("name") or userid)[:100]
+        try:
+            ping = max(0, int(row.get("ping") or 0))
+        except (TypeError, ValueError):
+            ping = 0
+        db.execute(
+            "INSERT INTO player_history(cluster, userid, name, first_seen, last_seen, last_ping) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(cluster, userid) DO UPDATE SET "
+            "name=excluded.name, last_seen=excluded.last_seen, last_ping=excluded.last_ping",
+            (cluster, userid, name, now, now, ping))
+
+
+def history(cluster: str, query: str = "") -> list:
+    query = query.strip()[:100]
+    pattern = f"%{query}%"
+    rows = db.query(
+        "SELECT * FROM player_history WHERE cluster=? AND (?='' OR name LIKE ? OR userid LIKE ?) "
+        "ORDER BY last_seen DESC LIMIT 500", (cluster, query, pattern, pattern))
+    return [{"userid": row["userid"], "name": row["name"], "first_seen": row["first_seen"],
+             "last_seen": row["last_seen"], "ping": row["last_ping"]} for row in rows]
+
+
+def _sample_history():
+    cluster = config.get("cluster_name")
+    record_online(cluster, online_players())
+
+
+async def history_loop():
+    while True:
+        try:
+            if process.is_running("Master"):
+                await asyncio.to_thread(_sample_history)
+        except Exception as e:
+            log.warning("记录历史玩家失败: %s", e)
+        await asyncio.sleep(60)
 
 
 def kick(userid: str) -> str:

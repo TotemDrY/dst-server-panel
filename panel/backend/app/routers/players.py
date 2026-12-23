@@ -1,5 +1,5 @@
 """玩家管理 API。"""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .. import edits
@@ -11,8 +11,21 @@ router = APIRouter(prefix="/players", tags=["players"])
 
 @router.get("/online")
 def online(user=Depends(deps.require_permission("players.view"))):
-    return {"players": players.online_players(),
-            "master_running": process.is_running("Master")}
+    cluster = config.get("cluster_name")
+    rows = players.online_players()
+    players.record_online(cluster, rows)
+    return {"players": rows, "master_running": process.is_running("Master")}
+
+
+@router.get("/history")
+def history(query: str = Query("", max_length=100),
+            user=Depends(deps.require_permission("players.view"))):
+    cluster = config.get("cluster_name")
+    rows = players.history(cluster, query)
+    online_ids = {row["userid"] for row in players.online_players()}
+    for row in rows:
+        row["online"] = row["userid"] in online_ids
+    return {"players": rows, "cluster": cluster, "master_running": process.is_running("Master")}
 
 
 @router.get("/notes")

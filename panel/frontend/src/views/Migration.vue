@@ -145,10 +145,12 @@ import { api, downloadUrl } from '../api'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
 import { useServerStore } from '../serverStore'
+import { useRestartStore } from '../restartStore'
 
 const auth = useAuthStore()
 const saveStore = useSaveStore()
 const serverStore = useServerStore()
+const restartStore = useRestartStore()
 const router = useRouter()
 const templates = ref([])
 const credentials = ref([])
@@ -258,6 +260,7 @@ async function apply() {
     if (review !== previewData.value) return
     applying.value = true
     const result = await api('/migration/apply', { method: 'POST', body })
+    restartStore.refresh().catch(() => {})
     invalidatePreview()
     await saveStore.refresh().catch(() => ElMessage.warning('配置已应用，存档列表需要刷新'))
     if (result.restart_required && restart) {

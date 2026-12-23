@@ -42,6 +42,10 @@
     <el-alert v-if="conflict" type="warning" :closable="false" title="存档已发生变化，已保留当前草稿。请核对后重新加载。">
       <el-button @click="reloadRules">放弃草稿并重载</el-button>
     </el-alert>
+    <el-alert v-if="catalogStatus.last_error" type="error" :closable="false" class="world-alert"
+              :title="`世界规则目录刷新失败，当前显示旧目录。${catalogStatus.last_error}`" />
+    <el-alert v-else-if="catalogStatus.warnings?.length" type="warning" :closable="false" class="world-alert"
+              :title="`新版游戏有 ${catalogStatus.warnings.length} 项规则未能自动解析，已保留原存档配置。请重新执行完整性检查或查看更新日志。`" />
     <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
       <el-button @click="loadSettings">重新加载</el-button>
     </el-alert>
@@ -101,6 +105,7 @@ import { api } from '../api'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
 import { useServerStore } from '../serverStore'
+import { useRestartStore } from '../restartStore'
 import CycleSelect from '../components/CycleSelect.vue'
 import SaveScopeSelect from '../components/SaveScopeSelect.vue'
 
@@ -109,6 +114,7 @@ import { useDraftGuard } from '../draft'
 const auth = useAuthStore()
 const saveStore = useSaveStore()
 const serverStore = useServerStore()
+const restartStore = useRestartStore()
 const router = useRouter()
 const cluster = computed(() => saveStore.working)
 const onlyModified = ref(false)
@@ -123,6 +129,7 @@ const restartHint = ref(false)
 const activeGroup = ref('')
 
 const groups = computed(() => catalog.value.groups || [])
+const catalogStatus = computed(() => catalog.value._status || {})
 const filteredGroups = computed(() => {
   let list = groups.value
   if (onlyModified.value) {
@@ -229,6 +236,7 @@ async function save() {
     })
     original.value = { ...original.value, ...patch }
     revision.value = result.revision
+    restartStore.refresh().catch(() => {})
     restartHint.value = saveStore.isWorkingActive
     onlyModified.value = false
     ElMessage.success(result.message)

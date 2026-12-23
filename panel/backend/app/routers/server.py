@@ -6,11 +6,11 @@ import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .. import edits
 from .. import config, db, deps
-from ..dst import metrics, paths, players, process, updater
+from ..dst import metrics, paths, players, process, scheduler, updater
 
 router = APIRouter(prefix="/server", tags=["server"])
 
@@ -160,6 +160,25 @@ def update_game(body: GameUpdateBody | None = None, user=Depends(deps.require_pe
     try:
         return updater.start_update(body.operation if body else "update")
     except updater.UpdateError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class ScheduleBody(BaseModel):
+    enabled: bool
+    time: str
+    notice_minutes: int = Field(5, ge=0, le=30)
+
+
+@router.get("/schedule")
+def get_schedule(user=Depends(deps.require_permission("server.control"))):
+    return scheduler.get_schedule()
+
+
+@router.put("/schedule")
+def put_schedule(body: ScheduleBody, user=Depends(deps.require_permission("server.control"))):
+    try:
+        return scheduler.save_schedule(body.enabled, body.time, body.notice_minutes)
+    except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 

@@ -48,6 +48,36 @@
       <el-empty v-else :description="online.length ? '选择玩家查看详情' : '当前没有玩家在线'" />
     </div>
 
+    <section class="history-panel">
+      <div class="section-heading">
+        <h2>历史玩家</h2><small>当前开服存档 · 最近 500 人</small>
+        <div class="spacer" />
+        <el-input v-model="historyQuery" clearable placeholder="搜索名称或 Klei ID" class="history-search" />
+      </div>
+      <el-alert v-if="historyError" :title="historyError" type="warning" :closable="false" />
+      <el-table :data="historyPlayers" v-loading="historyLoading" empty-text="还没有历史玩家记录" class="mobile-cards history-table">
+        <el-table-column label="玩家" min-width="180" class-name="history-name-column">
+          <template #default="{ row }"><strong>{{ row.name }}</strong><small class="history-id mono">{{ row.userid }}</small></template>
+        </el-table-column>
+        <el-table-column label="状态" width="90" class-name="history-status-column">
+          <template #default="{ row }"><el-tag :type="row.online ? 'success' : 'info'">{{ row.online ? '在线' : '离线' }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="首次见到" width="180" class-name="history-first-column">
+          <template #default="{ row }">{{ formatTime(row.first_seen) }}</template>
+        </el-table-column>
+        <el-table-column label="最后在线" width="180" class-name="history-last-column">
+          <template #default="{ row }">{{ formatTime(row.last_seen) }}</template>
+        </el-table-column>
+        <el-table-column v-if="auth.can('players.manage')" label="操作" width="270" align="right" class-name="history-actions-column">
+          <template #default="{ row }">
+            <el-button size="small" text @click="editNote(row)">备注</el-button>
+            <el-button size="small" text :disabled="!editable('whitelist')" @click="addToList(row, 'whitelist')">加入白名单</el-button>
+            <el-button size="small" text type="danger" :disabled="!editable('blocklist')" @click="addToList(row, 'blocklist')">加入黑名单</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </section>
+
     <section class="access-panel">
       <el-tabs v-model="activeList">
         <el-tab-pane v-for="(label, key) in listNames" :key="key" :label="label" :name="key">
@@ -84,7 +114,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import { useAuthStore } from '../store'
@@ -108,6 +138,12 @@ const meta = reactive({})
 const listError = reactive({})
 const pending = reactive({})
 const onlineError = ref('')
+const historyPlayers = ref([])
+const historyQuery = ref('')
+const historyLoading = ref(false)
+const historyError = ref('')
+let historyRequest = 0
+let historyTimer = null
 useDraftGuard(() => Object.values(dirty).some(Boolean), () => saving.value)
 let timer = null
 let onlineRequestPending = false
@@ -120,6 +156,8 @@ async function loadOnline(showLoading = false) {
     const data = await api('/players/online')
     onlineError.value = ''
     online.value = data.players
+    const onlineIds = new Set(online.value.map(player => player.userid))
+    historyPlayers.value.forEach(player => { player.online = onlineIds.has(player.userid) })
     selectedPlayer.value = online.value.find(player => player.userid === selectedPlayer.value?.userid) || online.value[0] || null
   } catch (e) { onlineError.value = e.message } finally {
     onlineRequestPending = false
@@ -129,6 +167,30 @@ async function loadOnline(showLoading = false) {
 
 async function loadNotes() {
   try { notes.value = (await api('/players/notes')).notes } catch { }
+}
+
+async function loadHistory() {
+  const request = ++historyRequest
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const data = await api(`/players/history?query=${encodeURIComponent(historyQuery.value.trim())}`)
+    if (request !== historyRequest) return
+    historyPlayers.value = data.players
+    if (data.cluster !== saveStore.activeDir) {
+      historyError.value = '开服存档已切换，正在重新加载历史玩家'
+      await saveStore.refresh()
+      loadHistory()
+    }
+  } catch (e) {
+    if (request === historyRequest) historyError.value = e.message
+  } finally {
+    if (request === historyRequest) historyLoading.value = false
+  }
+}
+
+function formatTime(timestamp) {
+  return new Date(timestamp * 1000).toLocaleString('zh-CN')
 }
 
 function editable(key) {
@@ -172,6 +234,7 @@ async function refreshPlayers() {
     onlineError.value = ''
     loadOnline(true)
     loadNotes()
+    loadHistory()
     for (const key of Object.keys(listNames)) {
       if (!dirty[key]) loadList(key)
     }
@@ -274,6 +337,11 @@ function editNote(row) {
   }).catch(() => {})
 }
 
+watch(historyQuery, () => {
+  clearTimeout(historyTimer)
+  historyTimer = setTimeout(loadHistory, 300)
+})
+
 onMounted(() => {
   refreshPlayers()
   window.addEventListener('focus', refreshPlayers)
@@ -283,6 +351,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   clearInterval(timer)
+  clearTimeout(historyTimer)
   window.removeEventListener('focus', refreshPlayers)
 })
 </script>
@@ -318,7 +387,9 @@ onBeforeUnmount(() => {
 .player-facts { max-width: 460px; margin: 18px auto; padding: 8px 18px; text-align: left; background: rgba(27, 19, 11, .38); border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
 .online-text { color: var(--success) !important; }
 .player-actions { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
-.access-panel { margin-top: 20px; padding: 18px 22px; background: rgba(29, 20, 12, .35); border: 1px solid var(--line-soft); }
+.history-panel, .access-panel { margin-top: 20px; padding: 18px 22px; background: rgba(29, 20, 12, .35); border: 1px solid var(--line-soft); }
+.history-search { width: 260px; }
+.history-id { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
 .access-toolbar { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; }
 .access-input { width: 300px; }
 .unsaved-hint { color: var(--gold); font-size: 12px; }
@@ -326,7 +397,16 @@ onBeforeUnmount(() => {
   .players-layout { grid-template-columns: 1fr; }
   .online-list { max-height: 300px; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--line-soft); }
   .player-detail { padding: 22px 14px; }
-  .access-panel { padding: 14px 10px; }
+  .history-panel, .access-panel { padding: 14px 10px; }
+  .history-search { width: 100%; }
+  .history-table :deep(.el-table__row) { grid-template-columns: minmax(0, 1fr) auto; border-bottom: 1px solid var(--line-soft); }
+  .history-table :deep(.history-name-column) { grid-column: 1; }
+  .history-table :deep(.history-status-column) { grid-column: 2; }
+  .history-table :deep(.history-first-column), .history-table :deep(.history-last-column),
+  .history-table :deep(.history-actions-column) { grid-column: 1 / -1; }
+  .history-table :deep(.history-first-column), .history-table :deep(.history-last-column) { color: var(--muted); font-size: 12px; }
+  .history-table :deep(.history-actions-column .cell) { display: flex; gap: 5px; flex-wrap: wrap; }
+  .history-table :deep(.history-actions-column .el-button) { margin: 0; }
   .access-toolbar { flex-wrap: wrap; }
   .access-toolbar .spacer { display: none; }
   .access-input { width: 100%; flex: 1 0 100%; }

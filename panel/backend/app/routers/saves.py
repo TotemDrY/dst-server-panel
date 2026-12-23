@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import edits
 from .. import deps
-from ..dst import paths, saves
+from ..dst import activation, paths, saves
 
 router = APIRouter(prefix="/saves", tags=["saves"])
 
@@ -83,6 +83,7 @@ async def upload(file: UploadFile, keep_token: bool = Form(True),
                     raise HTTPException(status_code=413, detail="存档 zip 不能超过 2 GB")
                 f.write(chunk)
         await run_in_threadpool(edits.serialized(saves.import_zip), tmp, keep_token, cluster)
+        activation.mark(cluster or paths.config.get("cluster_name"), "整档替换")
     except saves.SaveError as e:
         raise HTTPException(status_code=400, detail=str(e))
     finally:
@@ -112,6 +113,7 @@ class RestoreBody(BaseModel):
 def restore(body: RestoreBody, user=Depends(deps.require_permission("saves.manage"))):
     try:
         saves.restore_backup(body.name, body.cluster)
+        activation.mark(body.cluster or paths.config.get("cluster_name"), "备份恢复")
     except saves.SaveError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, "message": f"已恢复到 {body.name}，原存档已自动备份"}
@@ -133,6 +135,7 @@ def delete_cluster(cluster: str, delete_backups: bool = Query(False),
                    user=Depends(deps.require_permission("saves.manage"))):
     try:
         result = saves.delete_cluster(cluster, delete_backups)
+        activation.forget(cluster)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except saves.SaveError as e:

@@ -1,4 +1,4 @@
-"""SQLite 存储：用户、分组、会话、监控指标。"""
+"""SQLite 存储：用户、分组、会话、监控指标、历史玩家与运维记录。"""
 import json
 import sqlite3
 import threading
@@ -50,6 +50,26 @@ CREATE TABLE IF NOT EXISTS console_shortcuts (
     updated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_console_shortcuts_user ON console_shortcuts(user_id);
+CREATE TABLE IF NOT EXISTS player_history (
+    cluster TEXT NOT NULL,
+    userid TEXT NOT NULL,
+    name TEXT NOT NULL,
+    first_seen REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    last_ping INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(cluster, userid)
+);
+CREATE INDEX IF NOT EXISTS idx_player_history_seen ON player_history(cluster, last_seen);
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    username TEXT NOT NULL,
+    action TEXT NOT NULL,
+    method TEXT NOT NULL,
+    path TEXT NOT NULL,
+    status_code INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON audit_logs(ts);
 """
 
 

@@ -11,9 +11,10 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, security
-from .dst import credentials, metrics, mods, paths, players, process, saves, transfer
+from . import audit, config, db, deps, security
+from .dst import catalog, credentials, metrics, mods, paths, players, process, saves, scheduler, transfer
 from .routers import auth, cluster, console, library, mods as mods_router
+from .routers import audit as audit_router
 from .routers import players as players_router
 from .routers import saves as saves_router
 from .routers import server, users, worldsettings
@@ -24,6 +25,36 @@ log = logging.getLogger("dst-panel")
 
 app = FastAPI(title="DST Web Panel", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+
+@app.middleware("http")
+async def audit_operations(request, call_next):
+    method = request.method.upper()
+    path = request.url.path
+    if (method not in ("POST", "PUT", "PATCH", "DELETE") or not path.startswith("/api/")
+            or path in ("/api/auth/login", "/api/auth/logout")):
+        return await call_next(request)
+    token = request.cookies.get(deps.SESSION_COOKIE, "")
+    try:
+        user = security.get_session_user(token)
+    except Exception:
+        user = None
+    if not user:
+        return await call_next(request)
+    action = audit.action_name(method, path)
+    try:
+        response = await call_next(request)
+    except Exception:
+        try:
+            audit.record(user["username"], action, method, path, 500)
+        except Exception:
+            log.exception("写入运维记录失败")
+        raise
+    try:
+        audit.record(user["username"], action, method, path, response.status_code)
+    except Exception:
+        log.exception("写入运维记录失败")
+    return response
 
 
 @app.middleware("http")
@@ -38,7 +69,7 @@ async def cache_static_assets(request, call_next):
 
 for r in (auth.router, users.router, server.router, console.router,
           players_router.router, worldsettings.router, saves_router.router,
-          mods_router.router, cluster.router, library.router):
+          mods_router.router, cluster.router, library.router, audit_router.router):
     app.include_router(r, prefix="/api")
 
 
@@ -94,9 +125,14 @@ async def startup():
     config.ensure_dirs()
     db.conn()
     _init_admin()
-    paths.ensure_cluster_skeleton()
     mods.regenerate_setup_file()
+    try:
+        await asyncio.to_thread(catalog.ensure_current)
+    except Exception as e:
+        log.warning("世界规则目录刷新失败: %s", e)
     asyncio.create_task(metrics.sampler_loop())
+    asyncio.create_task(scheduler.scheduler_loop())
+    asyncio.create_task(players.history_loop())
     _auto_start_shards()
 
 

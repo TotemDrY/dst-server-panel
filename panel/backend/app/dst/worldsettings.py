@@ -48,6 +48,16 @@ def catalog_keys(shard: str) -> set:
     return keys
 
 
+def validate_value(shard: str, key: str, value):
+    for group in load_catalog().get(shard, {}).get("groups", []):
+        for setting in group.get("settings", []):
+            if setting.get("key") == key:
+                allowed = [option.get("value") for option in setting.get("options", [])]
+                if allowed and value not in allowed:
+                    raise ValueError(f"{setting.get('name') or key} 的值 {value!r} 不受当前游戏版本支持")
+                return
+
+
 def _override_path(shard: str, cluster: str = None) -> str:
     return os.path.join(paths.resolve_cluster_dir(cluster), shard, "worldgenoverride.lua")
 
@@ -113,6 +123,7 @@ def update_settings(shard: str, settings: dict, cluster: str = None):
     new_overrides = dict(data.get("overrides", {}))
     for k, v in settings.items():
         if k in known and isinstance(v, (str, int, float, bool)):
+            validate_value(shard, k, v)
             new_overrides[k] = v
 
     data["override_enabled"] = True

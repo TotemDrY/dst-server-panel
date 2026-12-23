@@ -1,17 +1,22 @@
-"""DST 服务端版本检查与 SteamCMD 后台更新。"""
+"""自动准备 SteamCMD，检查 DST 版本并在后台安装、更新或校验。"""
 import os
-import re
 import subprocess
+import sys
+import tarfile
+import tempfile
 import threading
 import time
+import urllib.request
 
 from .. import config
-from . import process
+from . import catalog, process
 
 
 class UpdateError(Exception):
     pass
 
+
+STEAMCMD_URL = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
 
 _state_lock = threading.Lock()
 _steamcmd_lock = threading.Lock()
@@ -29,14 +34,51 @@ _job = {
 
 
 def installed_build_id() -> str:
-    path = os.path.join(config.DST_INSTALL_DIR, "steamapps", "appmanifest_343050.acf")
+    return catalog.installed_build_id()
+
+
+def steamcmd_installed() -> bool:
+    return os.path.isfile(config.STEAMCMD) and os.access(config.STEAMCMD, os.X_OK)
+
+
+def _ensure_steamcmd():
+    if steamcmd_installed():
+        return
+    _append_log("===== 未检测到 SteamCMD，开始自动安装 =====")
+    install_dir = os.path.dirname(config.STEAMCMD)
+    os.makedirs(install_dir, exist_ok=True)
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            content = f.read()
-    except OSError:
-        return ""
-    match = re.search(r'"buildid"\s+"(\d+)"', content)
-    return match.group(1) if match else ""
+        with tempfile.NamedTemporaryFile(prefix="steamcmd_", suffix=".tar.gz", dir=install_dir) as tmp:
+            with urllib.request.urlopen(STEAMCMD_URL, timeout=90) as response:
+                while chunk := response.read(1024 * 1024):
+                    tmp.write(chunk)
+            tmp.flush()
+            with tarfile.open(tmp.name, "r:gz") as archive:
+                members = archive.getmembers()
+                for member in members:
+                    parts = member.name.replace("\\", "/").split("/")
+                    if member.name.startswith(("/", "\\")) or ".." in parts or member.issym() or member.islnk():
+                        raise UpdateError("SteamCMD 安装包包含不安全的路径")
+                options = {"filter": "data"} if sys.version_info >= (3, 12) else {}
+                archive.extractall(install_dir, members=members, **options)
+        os.chmod(config.STEAMCMD, 0o755)
+    except UpdateError:
+        raise
+    except Exception as e:
+        raise UpdateError(f"自动安装 SteamCMD 失败：{e}")
+    if not steamcmd_installed():
+        raise UpdateError("SteamCMD 安装包已解压，但没有找到可执行文件")
+    _append_log("===== SteamCMD 安装完成 =====")
+
+
+def _refresh_settings_catalog():
+    try:
+        result = catalog.refresh()
+    except RuntimeError as e:
+        raise UpdateError(str(e))
+    if result["output"]:
+        _append_log(result["output"])
+    return result["meta"]
 
 
 def _running_shards() -> list:
@@ -52,6 +94,7 @@ def version_info() -> dict:
     latest_id = latest.get("latest", "")
     return {
         "game_installed": os.path.exists(config.SERVER_BIN),
+        "steamcmd_installed": steamcmd_installed(),
         "installed": installed,
         "latest": latest_id,
         "latest_updated_at": latest.get("latest_updated_at"),
@@ -143,6 +186,7 @@ def _update_worker(operation: str):
     action = "检查完整性" if operation == "validate" else "更新游戏"
     try:
         with _steamcmd_lock:
+            _ensure_steamcmd()
             for attempt in range(1, 4):
                 running = _running_shards()
                 if running:
@@ -164,9 +208,16 @@ def _update_worker(operation: str):
                 if returncode == 0:
                     installed = installed_build_id()
                     message = "游戏文件完整性检查完成" if operation == "validate" else "游戏更新完成"
-                    _set_job(status="success", finished_at=time.time(),
-                             message=f"{message}，当前 Build ID：{installed or '未知'}")
-                    _append_log(f"===== {message} =====")
+                    try:
+                        catalog_meta = _refresh_settings_catalog()
+                    except UpdateError as e:
+                        raise UpdateError(f"游戏文件操作已完成，但{e}")
+                    warning_count = len(catalog_meta.get("warnings", []))
+                    detail = f"{message}，当前 Build ID：{installed or '未知'}，规则目录已同步"
+                    if warning_count:
+                        detail += f"；{warning_count} 项规则未能解析，请查看世界设置页警告"
+                    _set_job(status="success", finished_at=time.time(), message=detail)
+                    _append_log(f"===== {detail} =====")
                     return
                 _append_log(f"===== SteamCMD 退出码 {returncode} =====")
                 if attempt < 3:

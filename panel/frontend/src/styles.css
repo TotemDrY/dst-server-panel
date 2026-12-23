@@ -213,6 +213,21 @@ button:focus-visible, a:focus-visible {
   text-shadow: none;
   transform: translateY(-2px);
 }
+.pending-restart-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px clamp(16px, 3vw, 50px);
+  color: var(--gold-bright);
+  background: #5a3d1b;
+  border-bottom: 1px solid var(--gold);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.pending-restart-bar > span { min-width: 0; }
+.pending-restart-bar a { white-space: nowrap; }
 .main-area {
   flex: 1;
   min-height: 0;
@@ -536,6 +551,7 @@ button:focus-visible, a:focus-visible {
 .cycle-value-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cycle-select.disabled { opacity: .72; }
 .cycle-select.disabled .cycle-value { color: var(--text-dim); }
+.cycle-select.legacy .cycle-value { color: var(--gold-bright); font-style: italic; }
 .cycle-arrow:disabled, .cycle-value:disabled { cursor: default; }
 
 .el-table {

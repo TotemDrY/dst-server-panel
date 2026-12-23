@@ -236,10 +236,12 @@ import { api, downloadUrl } from '../api'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
+import { useRestartStore } from '../restartStore'
 
 const router = useRouter()
 const auth = useAuthStore()
 const saveStore = useSaveStore()
+const restartStore = useRestartStore()
 const loadingClusters = ref(false)
 const loadingBackups = ref(false)
 const activatingDir = ref('')
@@ -439,6 +441,7 @@ async function createSave(upload = false) {
         backup: createForm.source === 'backup' ? createForm.backup : null,
       },
     })
+    restartStore.refresh().catch(() => {})
     createDialog.value = false
     await saveStore.refresh()
     viewMode.value = 'current'
@@ -472,6 +475,7 @@ async function doUpload() {
     form.append('keep_token', keepToken.value)
     form.append('cluster', uploadTarget.value.dir)
     const result = await api('/saves/upload', { method: 'POST', formData: form })
+    restartStore.refresh().catch(() => {})
     ElMessage.success(result.message)
     uploadDialog.value = false
     await refreshAll()
@@ -505,6 +509,7 @@ async function deleteSave() {
   deleting.value = true
   try {
     const result = await api(`/saves/cluster/${encodeURIComponent(deleteTarget.value.dir)}?delete_backups=${deleteBackups.value}`, { method: 'DELETE' })
+    restartStore.refresh().catch(() => {})
     deleteDialog.value = false
     if (result.failed_backups?.length) ElMessage.warning(result.message)
     else ElMessage.success(result.message)
@@ -526,6 +531,7 @@ function restore(row) {
         const result = await api('/saves/restore', {
           method: 'POST', body: { name: row.name, cluster: row.cluster },
         })
+        restartStore.refresh().catch(() => {})
         ElMessage.success(result.message)
         await refreshAll()
       } catch (e) { ElMessage.error(e.message) }

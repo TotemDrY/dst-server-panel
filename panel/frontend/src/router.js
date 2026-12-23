@@ -27,6 +27,7 @@ const loaders = {
   settings: lazy(() => import('./views/ClusterSettings.vue')),
   panelSettings: lazy(() => import('./views/PanelSettings.vue')),
   users: lazy(() => import('./views/Users.vue')),
+  audit: lazy(() => import('./views/Audit.vue')),
 }
 
 const routes = [
@@ -44,8 +45,9 @@ const routes = [
       { path: 'saves', component: loaders.saves, meta: { title: '存档管理', permission: 'saves.view', scope: 'saves' } },
       { path: 'migration', component: loaders.migration, meta: { title: '配置迁移', permission: 'saves.view', scope: 'saves' } },
       { path: 'settings', component: loaders.settings, meta: { title: '服务器设置', permission: 'settings.view', scope: 'working' } },
-      { path: 'panel-settings', component: loaders.panelSettings, meta: { title: '设置', permissions: ['server.update', 'settings.edit'], scope: 'panel' } },
+      { path: 'panel-settings', component: loaders.panelSettings, meta: { title: '设置', permissions: ['server.update', 'settings.edit', 'server.control'], scope: 'panel' } },
       { path: 'users', component: loaders.users, meta: { title: '用户与分组', permission: 'users.manage', scope: 'panel' } },
+      { path: 'audit', component: loaders.audit, meta: { title: '运维记录', permission: 'users.manage', scope: 'panel' } },
     ],
   },
   { path: '/:pathMatch(.*)*', redirect: '/dashboard' },

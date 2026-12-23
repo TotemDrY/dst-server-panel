@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ElMessage } from 'element-plus'
 import { api } from './api'
+import { useRestartStore } from './restartStore'
 
 let pollTimer = null
 let requestPending = false
@@ -49,6 +50,7 @@ export const useServerStore = defineStore('server', {
             ElMessage.error(`${label}失败：${job.message}`)
           }
         }
+        if (wasRunning && job.status === 'success') useRestartStore().refresh().catch(() => {})
         if (wasRunning) {
           this.trackCompletion = false
           this.completionMessage = ''

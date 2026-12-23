@@ -52,6 +52,13 @@
       </nav>
     </div>
 
+    <div v-if="restartStore.pending.length" class="pending-restart-bar" role="alert">
+      <el-icon><Warning /></el-icon>
+      <span>{{ pendingMessage }}</span>
+      <router-link v-if="auth.can('saves.view')" to="/saves">查看存档</router-link>
+      <router-link v-if="auth.can('dashboard.view')" to="/dashboard">前往总览</router-link>
+    </div>
+
     <main class="main-area" ref="mainEl">
       <router-view v-slot="{ Component }">
         <transition name="page-fade" mode="out-in" @after-enter="resetScroll">
@@ -78,16 +85,18 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowDown } from '@element-plus/icons-vue'
+import { ArrowDown, Warning } from '@element-plus/icons-vue'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
 import { useServerStore } from '../serverStore'
+import { useRestartStore } from '../restartStore'
 import { api } from '../api'
 import { prefetchRoute } from '../router'
 
 const auth = useAuthStore()
 const saveStore = useSaveStore()
 const serverStore = useServerStore()
+const restartStore = useRestartStore()
 const router = useRouter()
 const pwDialog = ref(false)
 const pwLoading = ref(false)
@@ -97,7 +106,23 @@ const routeLoading = ref(false)
 const pwForm = reactive({ old: '', n1: '', n2: '' })
 
 const scope = computed(() => router.currentRoute.value.meta.scope || 'active')
+const pendingMessage = computed(() => {
+  const rows = restartStore.pending.map(row => ({
+    ...row,
+    name: saveStore.clusters.find(cluster => cluster.dir === row.cluster)?.name || row.cluster,
+    active: row.cluster === saveStore.activeDir,
+  }))
+  if (!rows.length) return ''
+  if (rows.length > 1) return `有 ${rows.length} 个存档存在待生效修改：${rows.map(row => row.name).join('、')}`
+  const row = rows[0]
+  const reasons = row.reasons.length ? `（${row.reasons.join('、')}）` : ''
+  if (row.active && serverStore.job?.status === 'running') return `当前开服存档「${row.name}」正在重启，修改将在就绪后生效`
+  return row.active
+    ? `当前开服存档「${row.name}」有待生效修改${reasons}，完整启动或重启后生效`
+    : `配置存档「${row.name}」有待生效修改${reasons}，将在该存档下次启动时生效`
+})
 let routeProgressTimer = null
+let pendingTimer = null
 
 function finishRouteLoading() {
   clearTimeout(routeProgressTimer)
@@ -122,6 +147,8 @@ onBeforeUnmount(() => {
   removeAfter()
   removeError()
   finishRouteLoading()
+  clearInterval(pendingTimer)
+  window.removeEventListener('focus', refreshPending)
   serverStore.stopPolling()
 })
 
@@ -146,8 +173,8 @@ const menuGroups = computed(() => [
     label: '后台管理',
     items: [
       ...(auth.can('saves.view') ? [{ path: '/saves', title: '存档' }, { path: '/migration', title: '配置迁移' }] : []),
-      ...(auth.can('users.manage') ? [{ path: '/users', title: '用户' }] : []),
-      ...(auth.can('server.update') || auth.can('settings.edit') ? [{ path: '/panel-settings', title: '设置' }] : []),
+      ...(auth.can('users.manage') ? [{ path: '/users', title: '用户' }, { path: '/audit', title: '记录' }] : []),
+      ...(auth.can('server.update') || auth.can('settings.edit') || auth.can('server.control') ? [{ path: '/panel-settings', title: '设置' }] : []),
     ],
   },
 ].filter(group => group.items.length))
@@ -169,8 +196,15 @@ async function scrollActiveTab() {
   })
 }
 
+function refreshPending() {
+  restartStore.refresh().catch(() => {})
+}
+
 onMounted(() => {
   saveStore.refresh().catch(() => {})
+  refreshPending()
+  pendingTimer = setInterval(() => { if (!document.hidden) refreshPending() }, 30000)
+  window.addEventListener('focus', refreshPending)
   if (auth.can('dashboard.view')) serverStore.refresh()
   scrollActiveTab()
 })

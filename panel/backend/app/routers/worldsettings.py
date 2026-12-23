@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from .. import edits
 from .. import config, deps
-from ..dst import paths, worldsettings
+from ..dst import activation, catalog as catalog_service, paths, worldsettings
 
 router = APIRouter(prefix="/worldsettings", tags=["worldsettings"])
 
@@ -35,7 +35,12 @@ def list_clusters(user=Depends(deps.require_permission("world.view"))):
 @router.get("/catalog")
 def catalog(shard: str = Query("Master"), user=Depends(deps.require_permission("world.view"))):
     _check_shard(shard)
+    try:
+        catalog_service.ensure_current()
+    except RuntimeError:
+        pass
     data = worldsettings.load_catalog().get(shard, {"groups": []})
+    data["_status"] = catalog_service.status()
     return data
 
 
@@ -71,6 +76,7 @@ def update_settings(body: UpdateBody, user=Depends(deps.require_permission("worl
         revision = get_settings(body.shard, body.cluster, user)["revision"]
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    activation.mark(body.cluster, "世界设置")
     if body.cluster and body.cluster != config.get("cluster_name"):
         return {"ok": True, "revision": revision, "message": "设置已保存，该存档下次开服时生效"}
     return {"ok": True, "revision": revision, "message": "设置已保存，重启服务器后生效"}

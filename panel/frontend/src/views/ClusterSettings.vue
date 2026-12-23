@@ -138,6 +138,7 @@ import { CopyDocument } from '@element-plus/icons-vue'
 import { api } from '../api'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
+import { useRestartStore } from '../restartStore'
 import CycleSelect from '../components/CycleSelect.vue'
 import SaveScopeSelect from '../components/SaveScopeSelect.vue'
 
@@ -150,6 +151,7 @@ const baseline = ref('')
 const loadError = ref('')
 const auth = useAuthStore()
 const saveStore = useSaveStore()
+const restartStore = useRestartStore()
 const fields = ref([])
 const loading = ref(false)
 const values = reactive({})
@@ -259,6 +261,7 @@ async function saveIni() {
   try {
     const result = await api('/cluster/ini', { method: 'PUT', body: { values: { ...values }, cluster: saveStore.working, revision: revision.value } })
     revision.value = result.revision
+    restartStore.refresh().catch(() => {})
     for (const key of Object.keys(values)) {
       if (typeof values[key] === 'string') values[key] = values[key].trim()
     }
@@ -279,6 +282,7 @@ async function saveToken() {
   savingToken.value = true
   try {
     await api('/cluster/token', { method: 'PUT', body: { token: token.value.trim(), cluster: saveStore.working } })
+    restartStore.refresh().catch(() => {})
     ElMessage.success('Token 已保存')
     token.value = ''
     hasToken.value = true
@@ -328,6 +332,7 @@ async function applyCredential(row) {
     await api(`/credentials/${row.id}/apply`, {
       method: 'POST', body: { cluster: saveStore.working },
     })
+    restartStore.refresh().catch(() => {})
     hasToken.value = true
     await loadCredentials()
     ElMessage.success(saveStore.isWorkingActive ? `已应用「${row.name}」，重启后生效` : `已应用「${row.name}」`)

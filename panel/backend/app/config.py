@@ -41,6 +41,13 @@ DEFAULT_CONFIG = {
     "auto_start_shards": False,   # 面板启动时自动拉起游戏分片
     "metrics_interval": 30,       # 资源采样间隔（秒）
     "metrics_retention_hours": 48,
+    "schedule_restart_enabled": False,
+    "schedule_restart_time": "04:00",
+    "schedule_restart_notice_minutes": 5,
+    "schedule_restart_last_date": "",
+    "schedule_restart_notice_date": "",
+    "restart_pending": {},
+    "running_config_snapshots": {},
 }
 
 

@@ -240,6 +240,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, downloadUrl } from '../api'
 import { useAuthStore } from '../store'
 import { useSaveStore } from '../saveStore'
+import { useRestartStore } from '../restartStore'
 import CycleSelect from '../components/CycleSelect.vue'
 import SaveScopeSelect from '../components/SaveScopeSelect.vue'
 
@@ -247,6 +248,7 @@ import { useDraftGuard } from '../draft'
 
 const auth = useAuthStore()
 const saveStore = useSaveStore()
+const restartStore = useRestartStore()
 const cluster = computed(() => saveStore.working)
 const shard = ref('Master')
 const sharedSource = ref('Master')
@@ -471,7 +473,9 @@ function ensureShared() {
 async function runForTargets(callback, explicitTargets = null) {
   modifying.value = true
   try {
-    return await applyToTargets(callback, explicitTargets)
+    const results = await applyToTargets(callback, explicitTargets)
+    restartStore.refresh().catch(() => {})
+    return results
   } finally {
     modifying.value = false
   }
@@ -515,6 +519,7 @@ async function syncNow(source) {
   syncing.value = true
   try {
     await api('/mods/sync', { method: 'POST', body: { source, target, cluster: cluster.value } })
+    restartStore.refresh().catch(() => {})
     sharedSource.value = source
     ElMessage.success(`已用${sourceName}配置覆盖${targetName}，两个分片现已统一`)
     await loadMods()

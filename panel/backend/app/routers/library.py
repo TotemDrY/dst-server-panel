@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from .. import edits
 from .. import config, deps
-from ..dst import credentials, luaparse, process, transfer
+from ..dst import activation, credentials, luaparse, process, transfer
 
 router = APIRouter(tags=["library"])
 
@@ -58,7 +58,9 @@ def delete_credential(credential_id: str,
 def apply_credential(credential_id: str, body: CredentialApplyBody,
                      user=Depends(deps.require_permission("settings.edit"))):
     try:
-        return credentials.apply_credential(credential_id, body.cluster)
+        result = credentials.apply_credential(credential_id, body.cluster)
+        activation.mark(body.cluster, "Klei Token")
+        return result
     except ValueError as e:
         raise credentials.CredentialError(str(e))
 
@@ -151,6 +153,10 @@ def apply_migration(body: ApplyBody,
                     user=Depends(deps.require_permission("saves.manage"))):
     _check_credential_permission(user, body.credential_id)
     edits.check(body.revision, preview_migration(body, user)["revision"])
-    return _transfer_call(
+    result = _transfer_call(
         transfer.apply_transfer, body.source_type, body.source_id,
         body.target_cluster, body.modules, body.list_mode, body.credential_id)
+    restart_modules = {"cluster", "world_Master", "world_Caves", "mods_Master", "mods_Caves"}
+    if restart_modules.intersection(body.modules) or body.credential_id:
+        activation.mark(body.target_cluster, "配置迁移")
+    return result

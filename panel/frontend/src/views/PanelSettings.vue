@@ -16,6 +16,9 @@
         <button v-if="auth.can('settings.edit')" :class="{ active: activeSection === 'panel' }" @click="activeSection = 'panel'">
           <img src="/assets/dstui/icon_book_brimstone.png?v=4" alt="" /><span>面板设置<small>自动启动</small></span>
         </button>
+        <button v-if="auth.can('server.control')" :class="{ active: activeSection === 'schedule' }" @click="activeSection = 'schedule'">
+          <img src="/assets/dstui/icon_gears.png?v=4" alt="" /><span>定时重启<small>SCHEDULE</small></span>
+        </button>
       </aside>
 
       <section v-if="activeSection === 'panel'" class="server-settings-content" v-loading="loadingPanel">
@@ -33,6 +36,30 @@
           </div>
           <div class="settings-save-bar"><span></span><el-button type="primary" :loading="savingPanel" @click="savePanel">保存面板设置</el-button></div>
         </template>
+      </section>
+
+      <section v-else-if="activeSection === 'schedule'" class="server-settings-content" v-loading="loadingSchedule">
+        <div class="section-heading"><h2>每日定时重启</h2><small>SCHEDULED RESTART</small></div>
+        <div class="panel-setting-row">
+          <div><strong>启用每日重启</strong><p>仅在服务器运行时执行；原本停服时会跳过并留下运维记录。</p></div>
+          <el-switch v-model="scheduleCfg.enabled" :disabled="savingSchedule" />
+        </div>
+        <div class="schedule-fields">
+          <el-form label-position="top">
+            <el-form-item :label="`重启时间（${scheduleCfg.server_timezone || '服务器本地时间'}）`">
+              <el-input v-model="scheduleCfg.time" type="time" :disabled="savingSchedule" />
+            </el-form-item>
+            <el-form-item label="提前公告（分钟，0 表示不公告）">
+              <el-input-number v-model="scheduleCfg.notice_minutes" :min="0" :max="30" :disabled="savingSchedule" />
+            </el-form-item>
+          </el-form>
+        </div>
+        <p v-if="scheduleCfg.enabled && scheduleCfg.next_run" class="schedule-next">
+          下次执行：{{ formatTime(scheduleCfg.next_run) }}
+        </p>
+        <div class="settings-save-bar"><span>重启会先保存世界，森林与洞穴都会重启，在线玩家将断开连接。</span>
+          <el-button type="primary" :loading="savingSchedule" :disabled="!scheduleLoaded" @click="saveSchedule">保存定时重启</el-button>
+        </div>
       </section>
 
       <section v-else-if="activeSection === 'update'" class="server-settings-content">
@@ -91,14 +118,20 @@ import { useDraftGuard } from '../draft'
 
 const auth = useAuthStore()
 const route = useRoute()
-const activeSection = ref(route.query.section === 'panel' && auth.can('settings.edit') ? 'panel' :
-  auth.can('server.update') ? 'update' : 'panel')
+const activeSection = ref(route.query.section === 'schedule' && auth.can('server.control') ? 'schedule' :
+  route.query.section === 'panel' && auth.can('settings.edit') ? 'panel' :
+  auth.can('server.update') ? 'update' : auth.can('settings.edit') ? 'panel' : 'schedule')
 const panelCfg = reactive({ auto_start_shards: false })
 const panelInitial = ref(false)
 const panelLoaded = ref(false)
 const loadingPanel = ref(false)
 const savingPanel = ref(false)
 const loadError = ref('')
+const scheduleCfg = reactive({ enabled: false, time: '04:00', notice_minutes: 5, next_run: null, server_timezone: '' })
+const scheduleInitial = ref('')
+const scheduleLoaded = ref(false)
+const loadingSchedule = ref(false)
+const savingSchedule = ref(false)
 const gameVersion = ref({ running_shards: [] })
 const checkingVersion = ref(false)
 const updateState = reactive({ status: 'idle', attempt: 0, max_attempts: 3, message: '', log: [] })
@@ -126,8 +159,13 @@ const updateDisabledReason = computed(() => {
   return ''
 })
 
-useDraftGuard(() => panelLoaded.value && panelCfg.auto_start_shards !== panelInitial.value,
-  () => savingPanel.value)
+function scheduleSnapshot() {
+  return JSON.stringify({ enabled: scheduleCfg.enabled, time: scheduleCfg.time, notice_minutes: scheduleCfg.notice_minutes })
+}
+
+useDraftGuard(() => (panelLoaded.value && panelCfg.auto_start_shards !== panelInitial.value) ||
+  (scheduleLoaded.value && scheduleSnapshot() !== scheduleInitial.value),
+  () => savingPanel.value || savingSchedule.value)
 
 async function loadPanel() {
   if (!auth.can('settings.edit')) return
@@ -156,6 +194,35 @@ async function savePanel() {
     ElMessage.error(e.message)
   } finally {
     savingPanel.value = false
+  }
+}
+
+async function loadSchedule() {
+  if (!auth.can('server.control')) return
+  loadingSchedule.value = true
+  try {
+    Object.assign(scheduleCfg, await api('/server/schedule'))
+    scheduleInitial.value = scheduleSnapshot()
+    scheduleLoaded.value = true
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingSchedule.value = false
+  }
+}
+
+async function saveSchedule() {
+  savingSchedule.value = true
+  try {
+    Object.assign(scheduleCfg, await api('/server/schedule', { method: 'PUT', body: {
+      enabled: scheduleCfg.enabled, time: scheduleCfg.time, notice_minutes: scheduleCfg.notice_minutes,
+    } }))
+    scheduleInitial.value = scheduleSnapshot()
+    ElMessage.success('定时重启已保存')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    savingSchedule.value = false
   }
 }
 
@@ -235,6 +302,7 @@ watch(updateLogText, async () => {
 
 onMounted(() => {
   if (auth.can('settings.edit')) loadPanel()
+  if (auth.can('server.control')) loadSchedule()
   if (auth.can('server.update')) loadGameVersion()
 })
 onBeforeUnmount(() => clearInterval(updatePoll))
@@ -257,6 +325,8 @@ onBeforeUnmount(() => clearInterval(updatePoll))
 .panel-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 0; border-bottom: 1px solid var(--line-soft); }
 .panel-setting-row strong { color: var(--cream); font-size: 17px; font-weight: 500; }
 .panel-setting-row p { margin: 6px 0 0; color: var(--muted); line-height: 1.6; }
+.schedule-fields { max-width: 440px; padding-top: 18px; }
+.schedule-next { color: var(--success); }
 .game-version-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .game-version-grid > div { padding: 20px; border: 1px solid var(--line-soft); background: rgba(28, 19, 11, .4); }
 .game-version-grid span, .game-version-grid small { display: block; color: var(--muted); }

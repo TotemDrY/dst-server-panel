@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from .. import edits
 from .. import config, deps
-from ..dst import mods, paths, workshop
+from ..dst import activation, mods, paths, workshop
 
 router = APIRouter(prefix="/mods", tags=["mods"])
 
@@ -50,6 +50,7 @@ async def import_mods(shard: str = Form(...), cluster: str = Form(None),
         summary = await run_in_threadpool(edits.serialized(mods.import_modoverrides), shard, content, cluster)
     except mods.ModError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    activation.mark(cluster or config.get("cluster_name"), "Mod 配置")
     return {"ok": True, **summary}
 
 
@@ -81,6 +82,7 @@ def add(body: AddBody, user=Depends(deps.require_permission("mods.edit"))):
         mods.add_mod(body.shard, body.workshop_id, body.cluster)
     except mods.ModError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    activation.mark(body.cluster or config.get("cluster_name"), "Mod 列表")
     return {"ok": True, "message": "已添加，服务器下次启动时自动下载"}
 
 
@@ -99,6 +101,7 @@ def remove(body: RemoveBody, user=Depends(deps.require_permission("mods.edit")))
         mods.remove_mod(body.shard, body.workshop_id, body.cluster)
     except mods.ModError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    activation.mark(body.cluster or config.get("cluster_name"), "Mod 列表")
     return {"ok": True}
 
 
@@ -118,6 +121,7 @@ def set_enabled(body: EnabledBody, user=Depends(deps.require_permission("mods.ed
         mods.set_enabled(body.shard, body.workshop_id, body.enabled, body.cluster)
     except mods.ModError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    activation.mark(body.cluster or config.get("cluster_name"), "Mod 启停")
     return {"ok": True}
 
 
@@ -136,6 +140,8 @@ def set_enabled_states(body: EnabledStatesBody, user=Depends(deps.require_permis
         changed = mods.set_enabled_states(body.shard, body.states, body.cluster)
     except mods.ModError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    if changed:
+        activation.mark(body.cluster or config.get("cluster_name"), "Mod 启停")
     return {"ok": True, "changed": changed}
 
 
@@ -155,6 +161,7 @@ def sync(body: SyncBody, user=Depends(deps.require_permission("mods.edit"))):
         total = mods.sync_modoverrides(body.source, body.target, body.cluster)
     except mods.ModError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    activation.mark(body.cluster or config.get("cluster_name"), "Mod 配置")
     return {"ok": True, "total": total, "message": f"已同步到 {body.target}"}
 
 
@@ -196,4 +203,5 @@ def update_config(body: ConfigBody, user=Depends(deps.require_permission("mods.e
         mods.update_config(body.shard, body.workshop_id, body.config, body.cluster)
     except mods.ModError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    activation.mark(body.cluster or config.get("cluster_name"), "Mod 配置")
     return {"ok": True, "message": "Mod 配置已保存，重启服务器后生效"}
