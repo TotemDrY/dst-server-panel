@@ -43,6 +43,7 @@ def list_local(user=Depends(deps.current_user)):
 class CreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     dir: str | None = Field(default=None, max_length=64)
+    backup: str | None = Field(default=None, max_length=255)
 
 
 @router.post("/create")
@@ -58,8 +59,14 @@ def create(body: CreateBody, user=Depends(deps.require_permission("saves.manage"
         raise HTTPException(status_code=400, detail="该存档目录已存在")
     from ..dst import saves
     saves.archive_backups(directory)
-    paths.ensure_cluster_skeleton(directory, display_name)
-    return {"ok": True, "dir": directory, "name": display_name}
+    try:
+        if body.backup:
+            saves.create_from_backup(body.backup, directory, display_name)
+        else:
+            paths.ensure_cluster_skeleton(directory, display_name)
+    except saves.SaveError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "dir": directory, "name": display_name, "from_backup": bool(body.backup)}
 
 
 class ActivateBody(BaseModel):

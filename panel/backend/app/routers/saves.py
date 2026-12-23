@@ -17,8 +17,15 @@ router = APIRouter(prefix="/saves", tags=["saves"])
 
 @router.get("/backups")
 @edits.serialized
-def list_backups(cluster: str = Query(None), deleted: bool = Query(False),
+def list_backups(cluster: str = Query(None), deleted: bool = Query(False), all: bool = Query(False),
                  user=Depends(deps.require_permission("saves.view"))):
+    if all:
+        rows = saves.list_backups()
+        existing = {row["dir"] for row in paths.list_local_clusters()}
+        for row in rows:
+            row["cluster_name"] = saves.backup_display_name(row["name"]) or row["cluster"]
+            row["cluster_exists"] = bool(row["cluster"] and row["cluster"] in existing and not row["archived"])
+        return {"backups": rows}
     if deleted:
         existing = {row["dir"] for row in paths.list_local_clusters()}
         rows = []

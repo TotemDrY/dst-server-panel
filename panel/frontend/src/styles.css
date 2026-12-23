@@ -462,8 +462,10 @@ button:focus-visible, a:focus-visible {
 }
 .el-checkbox__label { color: var(--text-dim); }
 .el-checkbox__inner { background: var(--panel-deep); border-color: var(--line); }
-.el-checkbox__input.is-checked .el-checkbox__inner { background: var(--gold); border-color: var(--gold); }
-.el-checkbox__input.is-checked + .el-checkbox__label { color: var(--gold-bright); }
+.el-checkbox__input.is-checked .el-checkbox__inner,
+.el-checkbox__input.is-indeterminate .el-checkbox__inner { background: var(--gold); border-color: var(--gold); }
+.el-checkbox__input.is-checked + .el-checkbox__label,
+.el-checkbox__input.is-indeterminate + .el-checkbox__label { color: var(--gold-bright); }
 .el-switch { --el-switch-on-color: #b28c48; --el-switch-off-color: #3d3428; }
 .el-switch__label { color: var(--text-dim); }
 .el-upload-dragger {

@@ -81,9 +81,10 @@
         <el-table-column label="创建时间" width="180" class-name="backup-created-column">
           <template #default="{ row }">{{ new Date(row.mtime * 1000).toLocaleString('zh-CN') }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="220" align="right" class-name="backup-actions-column">
+        <el-table-column label="操作" width="300" align="right" class-name="backup-actions-column">
           <template #default="{ row }">
             <el-button v-if="auth.can('saves.download')" size="small" text @click="downloadBackup(row)">下载</el-button>
+            <el-button v-if="auth.can('saves.manage')" size="small" text @click="openCreate(row)">新建存档</el-button>
             <el-button v-if="auth.can('saves.manage')" size="small" text type="warning" :disabled="!row.cluster"
                        @click="restore(row)">恢复</el-button>
             <el-button v-if="auth.can('saves.manage')" size="small" text type="danger" @click="remove(row)">删除</el-button>
@@ -97,7 +98,7 @@
       <div class="section-heading">
         <h2>已删除世界保留的备份</h2><small>{{ deletedBackups.length }} 份 ZIP</small>
       </div>
-      <p class="backup-note">这里只保留 ZIP 备份，原存档目录已经删除。可下载留存或彻底删除；需要恢复时，请先新建存档，再使用“上传替换”。</p>
+      <p class="backup-note">这里只保留 ZIP 备份，原存档目录已经删除。可直接从备份创建独立存档，不影响当前开服。</p>
       <el-table :data="deletedBackups" v-loading="loadingDeleted" empty-text="没有已删除世界的备份" class="mobile-cards backup-table deleted-backup-table">
         <el-table-column label="备份文件" min-width="280" class-name="backup-name-column">
           <template #default="{ row }">
@@ -115,9 +116,10 @@
         <el-table-column label="创建时间" width="180" class-name="backup-created-column">
           <template #default="{ row }">{{ new Date(row.mtime * 1000).toLocaleString('zh-CN') }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="150" align="right" class-name="backup-actions-column">
+        <el-table-column label="操作" width="250" align="right" class-name="backup-actions-column">
           <template #default="{ row }">
             <el-button v-if="auth.can('saves.download')" size="small" text @click="downloadBackup(row)">下载</el-button>
+            <el-button v-if="auth.can('saves.manage')" size="small" text type="primary" @click="openCreate(row)">从备份新建</el-button>
             <el-button v-if="auth.can('saves.manage')" size="small" text type="danger" @click="remove(row)">彻底删除</el-button>
           </template>
         </el-table-column>
@@ -137,20 +139,38 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="createDialog" title="新建空存档" width="460px" :close-on-click-modal="false">
+    <el-dialog v-model="createDialog" title="新建存档" width="540px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent="createSave(false)">
-        <el-form-item label="存档名称">
+        <el-form-item label="创建方式">
+          <el-radio-group v-model="createForm.source" :disabled="creating">
+            <el-radio-button value="empty">空存档</el-radio-button>
+            <el-radio-button value="backup">从备份新建</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="createForm.source === 'backup'" label="备份来源" required>
+          <el-select v-model="createForm.backup" filterable :loading="loadingCreateBackups" style="width: 100%"
+                     placeholder="选择现有存档或已删除世界的备份" no-data-text="暂无可用备份">
+            <el-option v-for="row in createBackups" :key="row.name" :value="row.name" :label="backupOptionLabel(row)">
+              <div class="backup-option"><span>{{ backupOptionLabel(row) }}</span><small>{{ row.cluster_exists ? '现有存档' : (row.cluster ? '已删除世界' : '历史备份') }}</small></div>
+            </el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="新存档名称">
           <el-input v-model="createForm.name" placeholder="例如：冬日小队" maxlength="64" autofocus />
         </el-form-item>
         <el-form-item label="目录名（可选）">
           <el-input v-model="createForm.dir" placeholder="留空自动生成；字母、数字、_、-" maxlength="64" />
         </el-form-item>
       </el-form>
-      <div class="dialog-note">只创建独立的空存档，不影响当前开服。创建后可直接上传 ZIP。</div>
+      <div class="dialog-note">{{ createForm.source === 'backup'
+        ? '备份中的世界进度与配置会复制到独立的新存档，并应用上方的新名称；原存档、备份和当前开服目标均不受影响。'
+        : '只创建独立的空存档，不影响当前开服。创建后可直接上传 ZIP。' }}</div>
       <template #footer>
         <el-button @click="createDialog = false">取消</el-button>
-        <el-button :loading="creating" @click="createSave(true)">创建并上传 ZIP</el-button>
-        <el-button type="primary" :loading="creating" @click="createSave(false)">{{ editorPath ? '创建并配置' : '创建空存档' }}</el-button>
+        <el-button v-if="createForm.source === 'empty'" :loading="creating" @click="createSave(true)">创建并上传 ZIP</el-button>
+        <el-button type="primary" :loading="creating" :disabled="createForm.source === 'backup' && !createForm.backup" @click="createSave(false)">
+          {{ createForm.source === 'backup' ? '从备份创建' : (editorPath ? '创建并配置' : '创建空存档') }}
+        </el-button>
       </template>
     </el-dialog>
 
@@ -231,7 +251,9 @@ const backupTarget = ref(null)
 const backupLabel = ref('')
 const createDialog = ref(false)
 const creating = ref(false)
-const createForm = reactive({ name: '', dir: '' })
+const createForm = reactive({ name: '', dir: '', source: 'empty', backup: '' })
+const createBackups = ref([])
+const loadingCreateBackups = ref(false)
 const uploadDialog = ref(false)
 const uploadTarget = ref(null)
 const uploadKey = ref(0)
@@ -380,25 +402,50 @@ async function doBackup() {
   }
 }
 
-function openCreate() {
+function backupOptionLabel(row) {
+  const owner = row.cluster_name || row.cluster || '未记录存档'
+  const created = new Date(row.mtime * 1000).toLocaleString('zh-CN')
+  return `${owner} · ${created} · ${row.name}`
+}
+
+async function loadCreateBackups() {
+  loadingCreateBackups.value = true
+  try {
+    createBackups.value = (await api('/saves/backups?all=true')).backups
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loadingCreateBackups.value = false
+  }
+}
+
+function openCreate(backup = null) {
   createForm.name = createForm.dir = ''
+  createForm.source = backup ? 'backup' : 'empty'
+  createForm.backup = backup?.name || ''
   createDialog.value = true
+  loadCreateBackups()
 }
 
 async function createSave(upload = false) {
   if (creating.value) return
   if (!createForm.name.trim()) return ElMessage.warning('请输入存档名称')
+  if (createForm.source === 'backup' && !createForm.backup) return ElMessage.warning('请选择备份来源')
   creating.value = true
   try {
     const result = await api('/cluster/create', {
-      method: 'POST', body: { name: createForm.name.trim(), dir: createForm.dir.trim() || null },
+      method: 'POST', body: {
+        name: createForm.name.trim(), dir: createForm.dir.trim() || null,
+        backup: createForm.source === 'backup' ? createForm.backup : null,
+      },
     })
     createDialog.value = false
     await saveStore.refresh()
+    viewMode.value = 'current'
     selectedSaveDir.value = result.dir
     await loadBackups()
     saveStore.setWorking(result.dir)
-    ElMessage.success('已创建并选为编辑存档，开服存档不变')
+    ElMessage.success(result.from_backup ? '已从备份创建并选为编辑存档，开服存档不变' : '已创建并选为编辑存档，开服存档不变')
     if (upload) openUpload({ dir: result.dir, name: result.name, active: false })
     else if (editorPath.value) editSave(result.dir)
   } catch (e) {
@@ -520,6 +567,9 @@ onMounted(refreshAll)
 .backup-name img { width: 26px; height: 26px; object-fit: contain; }
 .backup-name span { overflow: hidden; text-overflow: ellipsis; }
 .dialog-note { color: var(--text-dim); font-size: 13px; line-height: 1.7; }
+.backup-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.backup-option > span { overflow: hidden; text-overflow: ellipsis; }
+.backup-option > small { flex-shrink: 0; color: var(--muted); }
 .upload-alert, .delete-save-alert, .last-save-alert { margin-bottom: 14px; }
 .last-save-intro { margin: 18px 0 8px; color: var(--text); }
 .last-save-steps { margin: 0; padding-left: 22px; color: var(--text-dim); line-height: 1.8; }

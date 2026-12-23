@@ -8,8 +8,8 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from app import config
-from app.dst import paths, saves
-from app.routers import cluster, library, players, server, worldsettings
+from app.dst import mods as mod_files, paths, saves
+from app.routers import cluster, library, mods as mods_router, players, saves as saves_router, server, worldsettings
 
 
 class PanelWorkflows(unittest.TestCase):
@@ -112,3 +112,52 @@ class PanelWorkflows(unittest.TestCase):
         cluster.create(cluster.CreateBody(dir="Test_B", name="New world"))
         self.assertEqual(saves.list_backups("Test_B"), [])
         self.assertTrue(zipfile.is_zipfile(saves.backup_path(name)))
+
+    def test_batch_enabled_states_write_once_and_validate_first(self):
+        path = paths.modoverrides("Master", "Test_A")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('return {\n'
+                    '  ["workshop-12345"] = { enabled = true, configuration_options = { speed = 2 } },\n'
+                    '  ["workshop-23456"] = { enabled = true, configuration_options = {} },\n'
+                    '}\n')
+        body = mods_router.EnabledStatesBody(shard="Master", cluster="Test_A", states={
+            "workshop-12345": False, "workshop-23456": False,
+        })
+        with patch("app.dst.mods._write_modoverrides", wraps=mod_files._write_modoverrides) as write:
+            result = mods_router.set_enabled_states(body, self.user)
+            self.assertEqual(result["changed"], 2)
+            self.assertEqual(write.call_count, 1)
+            body.states = {"workshop-12345": True, "missing": False}
+            with self.assertRaises(HTTPException) as caught:
+                mods_router.set_enabled_states(body, self.user)
+            self.assertEqual(caught.exception.status_code, 400)
+            self.assertEqual(write.call_count, 1)
+        data = mod_files.read_modoverrides("Master", "Test_A")
+        self.assertFalse(data["workshop-12345"]["enabled"])
+        self.assertEqual(data["workshop-12345"]["configuration_options"], {"speed": 2})
+        self.assertFalse(data["workshop-23456"]["enabled"])
+
+    def test_create_from_retained_backup(self):
+        marker = os.path.join(paths.resolve_cluster_dir("Test_A"), "Master", "save", "session", "marker")
+        os.makedirs(os.path.dirname(marker))
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write("world progress")
+        backup = saves.create_backup("retained", "Test_A")
+        current = next(row for row in saves_router.list_backups(all=True, user=self.user)["backups"]
+                       if row["name"] == backup)
+        self.assertTrue(current["cluster_exists"])
+        saves.delete_cluster("Test_A")
+        result = cluster.create(cluster.CreateBody(dir="Test_C", name="Recovered world", backup=backup))
+        self.assertTrue(result["from_backup"])
+        self.assertEqual(config.get("cluster_name"), "Test_B")
+        with open(os.path.join(paths.resolve_cluster_dir("Test_C"), "Master", "save", "session", "marker"),
+                  encoding="utf-8") as f:
+            self.assertEqual(f.read(), "world progress")
+        ini = cluster.get_ini("Test_C", self.user)
+        name = next(row["value"] for row in ini["fields"] if row["key"] == "cluster_name")
+        self.assertEqual(name, "Recovered world")
+        self.assertTrue(zipfile.is_zipfile(saves.backup_path(backup)))
+        rows = saves_router.list_backups(all=True, user=self.user)["backups"]
+        recovered = next(row for row in rows if row["name"] == backup)
+        self.assertTrue(recovered["archived"])
+        self.assertFalse(recovered["cluster_exists"])

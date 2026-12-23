@@ -139,14 +139,28 @@ def remove_mod(shard: str, workshop_id: str, cluster: str = None):
 
 
 def set_enabled(shard: str, workshop_id: str, enabled: bool, cluster: str = None):
-    key = resolve_mod_key(workshop_id)
+    set_enabled_states(shard, {workshop_id: enabled}, cluster)
+
+
+def set_enabled_states(shard: str, states: dict, cluster: str = None) -> int:
+    resolved = {resolve_mod_key(key): bool(enabled) for key, enabled in states.items()}
     with _write_lock:
         data = read_modoverrides(shard, cluster)
-        entry = data.get(key)
-        if not isinstance(entry, dict):
-            raise ModError(f"Mod {key} 不在 {shard} 中")
-        entry["enabled"] = bool(enabled)
-        _write_modoverrides(shard, data, cluster)
+        entries = {}
+        for key in resolved:
+            entry = data.get(key)
+            if not isinstance(entry, dict):
+                raise ModError(f"Mod {key} 不在 {shard} 中")
+            entries[key] = entry
+        changed = 0
+        for key, entry in entries.items():
+            enabled = resolved[key]
+            if entry.get("enabled", True) != enabled:
+                changed += 1
+            entry["enabled"] = enabled
+        if changed:
+            _write_modoverrides(shard, data, cluster)
+        return changed
 
 
 def update_config(shard: str, workshop_id: str, config_values: dict, cluster: str = None):

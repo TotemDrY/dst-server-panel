@@ -25,6 +25,7 @@ const loaders = {
   saves: lazy(() => import('./views/Saves.vue')),
   migration: lazy(() => import('./views/Migration.vue')),
   settings: lazy(() => import('./views/ClusterSettings.vue')),
+  panelSettings: lazy(() => import('./views/PanelSettings.vue')),
   users: lazy(() => import('./views/Users.vue')),
 }
 
@@ -43,6 +44,7 @@ const routes = [
       { path: 'saves', component: loaders.saves, meta: { title: '存档管理', permission: 'saves.view', scope: 'saves' } },
       { path: 'migration', component: loaders.migration, meta: { title: '配置迁移', permission: 'saves.view', scope: 'saves' } },
       { path: 'settings', component: loaders.settings, meta: { title: '服务器设置', permission: 'settings.view', scope: 'working' } },
+      { path: 'panel-settings', component: loaders.panelSettings, meta: { title: '设置', permissions: ['server.update', 'settings.edit'], scope: 'panel' } },
       { path: 'users', component: loaders.users, meta: { title: '用户与分组', permission: 'users.manage', scope: 'panel' } },
     ],
   },
@@ -58,9 +60,13 @@ export function prefetchRoute(path) {
   }
 }
 
+function canAccess(auth, meta) {
+  if (meta.permission && !auth.can(meta.permission)) return false
+  return !meta.permissions || meta.permissions.some(permission => auth.can(permission))
+}
+
 function homeFor(auth) {
-  const child = routes[1].children.find(route => route.path &&
-    (!route.meta.permission || auth.can(route.meta.permission)))
+  const child = routes[1].children.find(route => route.path && canAccess(auth, route.meta))
   return child ? `/${child.path}` : '/login'
 }
 
@@ -73,7 +79,7 @@ router.beforeEach(async (to) => {
   }
   if (!auth.user) return '/login'
   if (auth.user.must_change_password && to.path !== '/login') return '/login?force_change=1'
-  if (to.meta.permission && !auth.can(to.meta.permission)) return homeFor(auth)
+  if (!canAccess(auth, to.meta)) return homeFor(auth)
   return true
 })
 

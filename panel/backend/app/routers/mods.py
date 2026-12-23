@@ -121,6 +121,24 @@ def set_enabled(body: EnabledBody, user=Depends(deps.require_permission("mods.ed
     return {"ok": True}
 
 
+class EnabledStatesBody(BaseModel):
+    shard: str
+    states: dict[str, bool]
+    cluster: str | None = None
+
+
+@router.put("/enabled")
+@edits.serialized
+def set_enabled_states(body: EnabledStatesBody, user=Depends(deps.require_permission("mods.edit"))):
+    _check_shard(body.shard)
+    _check_cluster(body.cluster)
+    try:
+        changed = mods.set_enabled_states(body.shard, body.states, body.cluster)
+    except mods.ModError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "changed": changed}
+
+
 class SyncBody(BaseModel):
     source: str
     target: str

@@ -53,19 +53,33 @@
     <el-alert v-if="workshopError" type="warning" :closable="false" class="mods-alert"
               :title="`创意工坊信息暂不可用：${workshopError}`" description="本地模组列表与配置功能不受影响。" />
 
-    <div v-if="!modsError" class="mod-browser" v-loading="loading || modifying">
+    <div v-if="!modsError" class="mod-browser" v-loading="loading || modifying || savingEnabled">
       <aside class="mod-list-panel">
-        <div class="mod-list-heading"><span>已安装的模组</span><small>{{ modList.length }} 个</small></div>
+        <div class="mod-list-heading">
+          <div><span>已安装的模组</span><small>{{ modList.length }} 个</small></div>
+          <el-checkbox v-if="modList.length" :model-value="allModsEnabled" :indeterminate="someModsEnabled && !allModsEnabled"
+                       :disabled="!auth.can('mods.edit') || savingEnabled" @change="setAllEnabled">全选启用</el-checkbox>
+        </div>
+        <div v-if="auth.can('mods.edit')" class="mod-batch-bar">
+          <span>{{ pendingEnabledCount ? `${pendingEnabledCount} 个模组的启停未保存` : '勾选后统一保存，重启后生效' }}</span>
+          <div>
+            <el-button size="small" text :disabled="!pendingEnabledCount || savingEnabled" @click="discardEnabledDrafts">撤销</el-button>
+            <el-button size="small" type="primary" :disabled="!pendingEnabledCount" :loading="savingEnabled" @click="saveEnabledStates">保存启停</el-button>
+          </div>
+        </div>
         <div v-if="!modList.length" class="mod-empty">尚未添加任何模组</div>
-        <button v-for="row in modList" :key="row.mod_key" class="mod-list-item"
-                :class="{ active: selectedMod?.mod_key === row.mod_key }" @click="selectedMod = row">
+        <div v-for="row in modList" :key="row.mod_key" class="mod-list-item" role="button" tabindex="0"
+             :class="{ active: selectedMod?.mod_key === row.mod_key }" @click="selectedMod = row"
+             @keydown.enter.prevent="selectedMod = row" @keydown.space.prevent="selectedMod = row">
           <span class="mod-list-icon"><img :src="workshopFor(row)?.preview_url || '/assets/dstui/icon_purplegem.png?v=4'" alt="" loading="lazy" decoding="async" @error="useFallbackIcon" /></span>
           <span class="mod-list-copy">
             <strong>{{ displayName(row) }}</strong>
             <small>{{ row.local ? '本地模组' : 'workshop-' + row.workshop_id }}</small>
           </span>
-          <span class="mod-enabled-dot" :class="{ on: row.enabled }" :title="row.enabled ? '已启用' : '已禁用'"></span>
-        </button>
+          <el-checkbox :model-value="isModEnabled(row)" :disabled="!auth.can('mods.edit') || savingEnabled"
+                       :aria-label="`${isModEnabled(row) ? '禁用' : '启用'} ${displayName(row)}`"
+                       @click.stop @change="value => stageEnabled(row, value)" />
+        </div>
       </aside>
 
       <section v-if="selectedMod" class="mod-detail">
@@ -74,7 +88,7 @@
           <div class="page-eyebrow">{{ selectedMod.local ? 'LOCAL MOD' : 'WORKSHOP MOD' }}</div>
           <h2>{{ displayName(selectedMod) }}</h2>
           <div class="mod-tags">
-            <el-tag :type="selectedMod.enabled ? 'success' : 'info'">{{ selectedMod.enabled ? '已启用' : '已禁用' }}</el-tag>
+            <el-tag :type="isModEnabled(selectedMod) ? 'success' : 'info'">{{ isModEnabled(selectedMod) ? '已启用' : '已禁用' }}</el-tag>
             <el-tag :type="selectedMod.downloaded ? 'success' : 'warning'">{{ selectedMod.downloaded ? '本地已下载' : '本地待下载' }}</el-tag>
             <el-tag v-if="selectedMod.local">本地</el-tag>
             <el-tag v-else-if="selectedWorkshop && !selectedWorkshop.available" type="danger">工坊不可用</el-tag>
@@ -84,7 +98,8 @@
         </div>
         <div class="mod-detail-actions">
           <div v-if="auth.can('mods.edit')" class="mod-switch">
-            <span>{{ separate ? '在当前分片启用' : '启用' }}</span><el-switch :model-value="selectedMod.enabled" @change="v => toggleEnabled(selectedMod, v)" />
+            <span>{{ separate ? '在当前分片启用（保存后生效）' : '启用（保存后生效）' }}</span>
+            <el-switch :model-value="isModEnabled(selectedMod)" :disabled="savingEnabled" @change="value => stageEnabled(selectedMod, value)" />
           </div>
           <div class="mod-buttons">
             <el-button v-if="!selectedMod.local && auth.can('mods.edit')" :loading="workshopLoading" @click="loadWorkshopDetails(true)">刷新工坊信息</el-button>
@@ -271,6 +286,11 @@ const modsError = ref('')
 const optionSearch = ref('')
 const onlyChanged = ref(false)
 const initialConfig = ref({})
+const enabledDrafts = ref({ Master: {}, Caves: {} })
+const savingEnabled = ref(false)
+const pendingEnabledCount = computed(() => new Set(
+  Object.values(enabledDrafts.value).flatMap(states => Object.keys(states)),
+).size)
 const changedKeys = computed(() => configOptions.value.filter(opt =>
   JSON.stringify(configValues.value[opt.name]) !== JSON.stringify(initialConfig.value[opt.name])
 ).map(opt => opt.name))
@@ -279,11 +299,11 @@ const visibleOptions = computed(() => {
   return configOptions.value.filter(opt => (!onlyChanged.value || changedKeys.value.includes(opt.name)) &&
     [opt.label, opt.name, opt.hover].some(t => String(t || '').toLowerCase().includes(query)))
 })
-const allowClose = useDraftGuard(() => configDrawer.value && changedKeys.value.length > 0,
-  () => savingConfig.value || syncing.value || adding.value || importing.value || modifying.value)
+const allowClose = useDraftGuard(() => pendingEnabledCount.value > 0 || (configDrawer.value && changedKeys.value.length > 0),
+  () => savingConfig.value || savingEnabled.value || syncing.value || adding.value || importing.value || modifying.value)
 const modifying = ref(false)
 async function closeConfig(done) {
-  if (await allowClose()) done()
+  if (!changedKeys.value.length || await allowClose()) done()
 }
 
 const selectedWorkshop = computed(() => workshopFor(selectedMod.value))
@@ -344,6 +364,70 @@ function modSignature(list) {
 }
 
 const configsDiffer = computed(() => modSignature(masterMods.value) !== modSignature(cavesMods.value))
+const allModsEnabled = computed(() => !!modList.value.length && modList.value.every(isModEnabled))
+const someModsEnabled = computed(() => modList.value.some(isModEnabled))
+
+function currentSource() {
+  return separate.value ? shard.value : sharedSource.value
+}
+
+function originalMod(target, modKey) {
+  return (target === 'Master' ? masterMods.value : cavesMods.value).find(mod => mod.mod_key === modKey)
+}
+
+function isModEnabled(row) {
+  const source = currentSource()
+  const states = enabledDrafts.value[source]
+  return Object.hasOwn(states, row.mod_key) ? states[row.mod_key] : !!row.enabled
+}
+
+function stageEnabled(row, value) {
+  if (!ensureShared()) return
+  const targets = separate.value ? [shard.value] : ['Master', 'Caves']
+  const drafts = { Master: { ...enabledDrafts.value.Master }, Caves: { ...enabledDrafts.value.Caves } }
+  for (const target of targets) {
+    const original = originalMod(target, row.mod_key)
+    if (original && !!original.enabled === !!value) delete drafts[target][row.mod_key]
+    else drafts[target][row.mod_key] = !!value
+  }
+  enabledDrafts.value = drafts
+}
+
+function setAllEnabled(value) {
+  if (!ensureShared()) return
+  for (const row of modList.value) stageEnabled(row, value)
+}
+
+function discardEnabledDrafts() {
+  enabledDrafts.value = { Master: {}, Caves: {} }
+}
+
+function ensureNoEnabledDrafts() {
+  if (!pendingEnabledCount.value) return true
+  ElMessage.warning('请先保存或撤销模组启停修改')
+  return false
+}
+
+async function saveEnabledStates() {
+  if (!pendingEnabledCount.value || savingEnabled.value || !ensureShared()) return
+  const statesByTarget = Object.fromEntries(['Master', 'Caves']
+    .filter(target => Object.keys(enabledDrafts.value[target]).length)
+    .map(target => [target, { ...enabledDrafts.value[target] }]))
+  const changedCount = pendingEnabledCount.value
+  savingEnabled.value = true
+  try {
+    await runForTargets(target => api('/mods/enabled', {
+      method: 'PUT', body: { shard: target, states: statesByTarget[target], cluster: cluster.value },
+    }), Object.keys(statesByTarget))
+    enabledDrafts.value = { Master: {}, Caves: {} }
+    ElMessage.success(`已保存 ${changedCount} 个模组的启停状态，重启后生效`)
+    await loadMods()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    savingEnabled.value = false
+  }
+}
 
 function applyModList() {
   const source = separate.value ? shard.value : sharedSource.value
@@ -351,14 +435,29 @@ function applyModList() {
   selectedMod.value = modList.value.find(mod => mod.mod_key === selectedMod.value?.mod_key) || modList.value[0] || null
 }
 
+function separatePreferenceKey() {
+  return `dst_mods_separate_${cluster.value}`
+}
+
+function saveSeparatePreference() {
+  localStorage.setItem(separatePreferenceKey(), separate.value ? '1' : '0')
+}
+
+function restoreSeparatePreference() {
+  const remembered = localStorage.getItem(separatePreferenceKey()) === '1'
+  separate.value = remembered && configsDiffer.value
+}
+
 function handleModeChange() {
   if (!separate.value) sharedSource.value = shard.value
+  saveSeparatePreference()
   applyModList()
 }
 
 function continueSeparate() {
   shard.value = sharedSource.value
   separate.value = true
+  saveSeparatePreference()
   applyModList()
 }
 
@@ -400,6 +499,7 @@ function exportMods() {
 }
 
 async function syncNow(source) {
+  if (!ensureNoEnabledDrafts()) return
   const target = source === 'Master' ? 'Caves' : 'Master'
   const sourceName = source === 'Master' ? '森林' : '洞穴'
   const targetName = target === 'Master' ? '森林' : '洞穴'
@@ -426,7 +526,7 @@ async function syncNow(source) {
 }
 
 async function doImport() {
-  if (!importFile.value || !ensureShared()) return
+  if (!importFile.value || !ensureShared() || !ensureNoEnabledDrafts()) return
   importing.value = true
   importResult.value = null
   try {
@@ -498,6 +598,8 @@ async function loadMods() {
     if (id !== loadVersion) return
     masterMods.value = master.mods
     cavesMods.value = caves.mods
+    restoreSeparatePreference()
+    discardEnabledDrafts()
     applyModList()
     loadWorkshopDetails()
   } catch (e) {
@@ -536,7 +638,7 @@ async function confirmPreviewAdd() {
 
 async function addMod() {
   const id = newModId.value.trim()
-  if (!id || !ensureShared()) return false
+  if (!id || !ensureShared() || !ensureNoEnabledDrafts()) return false
   adding.value = true
   try {
     const results = await runForTargets(target =>
@@ -555,7 +657,7 @@ async function addMod() {
 }
 
 function removeMod(row) {
-  if (!ensureShared()) return
+  if (!ensureShared() || !ensureNoEnabledDrafts()) return
   const scope = separate.value ? shard.value : '森林与洞穴'
   ElMessageBox.confirm(`确定从 ${scope} 移除「${row.name}」？`, '移除 Mod', {
     type: 'error', confirmButtonText: '移除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger',
@@ -571,20 +673,6 @@ function removeMod(row) {
         await loadMods()
       }
     }).catch(() => {})
-}
-
-async function toggleEnabled(row, value) {
-  if (!ensureShared()) return
-  try {
-    await runForTargets(target =>
-      api('/mods/enabled', { method: 'POST', body: { shard: target, workshop_id: row.mod_key, enabled: value, cluster: cluster.value } }))
-    row.enabled = value
-    ElMessage.success(value ? '已启用' : '已禁用')
-    await loadMods()
-  } catch (e) {
-    ElMessage.error(e.message)
-    await loadMods()
-  }
 }
 
 function optionLabel(option) {
@@ -673,7 +761,7 @@ function resetAllDefaults() {
 }
 
 async function saveConfig() {
-  if (!ensureShared()) return
+  if (!ensureShared() || !ensureNoEnabledDrafts()) return
   savingConfig.value = true
   try {
     const results = await runForTargets(target => api('/mods/config', {
@@ -696,6 +784,7 @@ onMounted(async () => {
   await loadMods()
 })
 watch(() => saveStore.working, () => {
+  separate.value = false
   masterMods.value = []
   cavesMods.value = []
   applyModList()
@@ -723,8 +812,14 @@ onBeforeUnmount(() => clearInterval(pollTimer))
 .mods-alert { margin-bottom: 16px; }
 .mod-browser { min-height: 500px; display: grid; grid-template-columns: minmax(300px, .85fr) minmax(0, 1.4fr); border: 1px solid var(--line-soft); }
 .mod-list-panel { padding: 12px 10px; background: rgba(28, 19, 11, .45); border-right: 1px solid var(--line-soft); }
-.mod-list-heading { display: flex; justify-content: space-between; padding: 8px 12px 14px; color: var(--gold); }
+.mod-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 14px; color: var(--gold); }
+.mod-list-heading > div { display: flex; align-items: baseline; gap: 8px; }
 .mod-list-heading small { color: var(--muted); }
+.mod-list-heading :deep(.el-checkbox__label) { padding-left: 5px; font-size: 12px; }
+.mod-batch-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px 10px; padding: 9px 8px; background: rgba(217, 177, 103, .06); border: 1px solid var(--line-soft); }
+.mod-batch-bar > span { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.mod-batch-bar > div { display: flex; flex-shrink: 0; gap: 5px; }
+.mod-batch-bar .el-button + .el-button { margin-left: 0; }
 .mod-list-item {
   width: 100%; min-height: 68px; display: flex; align-items: center; gap: 12px; padding: 9px 12px;
   color: var(--text); background: transparent; border: 0; border-top: 1px solid var(--line-soft); cursor: pointer; text-align: left;
@@ -736,8 +831,8 @@ onBeforeUnmount(() => clearInterval(pollTimer))
 .mod-list-copy { flex: 1; min-width: 0; }
 .mod-list-copy strong { display: block; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .mod-list-copy small { display: block; margin-top: 5px; overflow: hidden; color: var(--muted); font: 11px ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
-.mod-enabled-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: #6a5b46; }
-.mod-enabled-dot.on { background: var(--success); box-shadow: 0 0 7px rgba(169, 198, 139, .55); }
+.mod-list-item > :deep(.el-checkbox) { height: 32px; margin-right: 0; }
+.mod-list-item > :deep(.el-checkbox__inner) { width: 17px; height: 17px; }
 .mod-empty { padding: 60px 20px; color: var(--muted); text-align: center; }
 .mod-detail { display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 20px 24px; padding: 32px; }
 .mod-detail-art { width: 94px; height: 94px; display: grid; place-items: center; background: #2a1d11; border: 1px solid var(--line); }

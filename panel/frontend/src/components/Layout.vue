@@ -147,6 +147,7 @@ const menuGroups = computed(() => [
     items: [
       ...(auth.can('saves.view') ? [{ path: '/saves', title: '存档' }, { path: '/migration', title: '配置迁移' }] : []),
       ...(auth.can('users.manage') ? [{ path: '/users', title: '用户' }] : []),
+      ...(auth.can('server.update') || auth.can('settings.edit') ? [{ path: '/panel-settings', title: '设置' }] : []),
     ],
   },
 ].filter(group => group.items.length))

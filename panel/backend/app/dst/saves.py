@@ -306,11 +306,38 @@ def import_zip(zip_path: str, keep_token: bool = True, cluster: str = None):
         _replace_cluster(root, keep_token, cluster)
 
 
+def create_from_backup(name: str, cluster: str, display_name: str):
+    paths.validate_cluster_name(cluster)
+    target = os.path.join(config.KLEI_DIR, cluster)
+    if os.path.exists(target):
+        raise SaveError("该存档目录已存在")
+    source = backup_path(name)
+    staging = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="create_", dir=config.DATA_DIR) as tmp_extract:
+            root = _find_cluster_root(source, tmp_extract)
+            staging = tempfile.mkdtemp(prefix=".dst-panel-create-", dir=config.KLEI_DIR)
+            shutil.copytree(root, staging, dirs_exist_ok=True)
+            ini_path = os.path.join(staging, "cluster.ini")
+            ini = clusterini.read_ini(ini_path)
+            ini.setdefault("NETWORK", {})["cluster_name"] = display_name
+            clusterini.write_ini(ini_path, ini)
+            os.rename(staging, target)
+            staging = None
+    except SaveError:
+        raise
+    except OSError as e:
+        raise SaveError(f"从备份创建存档失败: {e}")
+    finally:
+        if staging:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 def restore_backup(name: str, cluster: str = None):
     related = backup_cluster(name)
     target = cluster or config.get("cluster_name")
     if not related or os.path.exists(_archive_path(os.path.basename(name))):
-        raise SaveError("历史备份只能下载后导入新存档")
+        raise SaveError("该备份不能直接覆盖现有存档，请通过“从备份新建”创建独立存档")
     if related != target:
         raise SaveError(f"该备份属于 {related}，不能恢复到 {target}")
     _require_stopped(cluster)
